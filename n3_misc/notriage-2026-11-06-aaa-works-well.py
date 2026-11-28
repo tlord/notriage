@@ -1,0 +1,967 @@
+#!/usr/bin/env bash
+# Header Prefatory Block
+# Base Name: notriage
+# Version: 0.0.3 (aae)
+# Functional Summary: Python/Tkinter GUI application for ingesting, categorizing, search-indexing, and browsing unstructured plain-text notes.
+# --- Python Executable Wrapper ---
+""":"
+exec python3 "$0" "$@"
+"""
+
+import sys
+import os
+import re
+import random
+import datetime
+import traceback
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+try:
+    import yaml
+except ImportError:
+    print("[ERROR] Missing required library 'pyyaml'. Install via 'pacman -S python-yaml' or 'pip install pyyaml'.")
+    sys.exit(1)
+
+# Import local helpers
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(PROJECT_ROOT, "n3_helpers"))
+
+from splash_helper import SplashHelper
+from export_helper import ExportHelper
+from edit_helper import EditHelper
+from recent_helper import RecentHelper
+
+APP_NAME = "Notriage"
+APP_VERSION = "0.0.3"
+APP_COUNTER = "aae"
+CONFIG_DIR = os.path.expanduser("~/.config/notriage")
+DATA_FILE = os.path.join(CONFIG_DIR, "notes.yaml")
+LOG_DIR = os.path.join(CONFIG_DIR, "logs")
+
+SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.yaml")
+
+def load_settings():
+    """Loads user settings, auto-creating the file with defaults if it doesn't exist."""
+    default_settings = {"visual_feedback": True, "flash_duration": 300}
+
+    # Ensure the config folder exists
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+
+    # If the file doesn't exist yet, automatically create it with defaults
+    if not os.path.exists(SETTINGS_FILE):
+        save_settings(default_settings)
+        return default_settings
+
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f)
+            if isinstance(loaded, dict):
+                default_settings.update(loaded)
+    except Exception:
+        pass
+
+    return default_settings
+
+
+
+    """Loads user settings, auto-creating the file with defaults if it doesn't exist."""
+    default_settings = {"visual_feedback": True, "flash_duration": 300}
+
+    # Ensure the config folder exists
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+
+    # If the file doesn't exist yet, automatically create it with defaults
+    if not os.path.exists(SETTINGS_FILE):
+        save_settings(default_settings)
+        return default_settings
+
+    try:
+        with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f)
+            if isinstance(loaded, dict):
+                default_settings.update(loaded)
+    except Exception:
+        pass
+
+    return default_settings
+
+    # default_settings = {"visual_feedback": True, "flash_duration": 300}
+    # if os.path.exists(SETTINGS_FILE):
+    #     try:
+    #         with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+    #             loaded = yaml.safe_load(f)
+    #             if isinstance(loaded, dict):
+    #                 default_settings.update(loaded)
+    #     except Exception:
+    #         pass
+    # return default_settings
+
+def save_settings(settings_dict):
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            yaml.dump(settings_dict, f, default_flow_style=False)
+    except Exception:
+        pass
+
+
+
+SPLASHIN_DIR = os.path.join(PROJECT_ROOT, "n3_assets", "splashin")
+SPLASHOUT_DIR = os.path.join(PROJECT_ROOT, "n3_assets", "splashout")
+
+os.makedirs(CONFIG_DIR, exist_ok=True)
+os.makedirs(LOG_DIR, exist_ok=True)
+
+USAGE_COUNTER_FILE = os.path.join(CONFIG_DIR, "counter.txt")
+
+def get_next_counter():
+    if not os.path.exists(USAGE_COUNTER_FILE):
+        val = 0
+    else:
+        try:
+            with open(USAGE_COUNTER_FILE, 'r') as f:
+                val = int(f.read().strip())
+        except Exception:
+            val = 0
+
+    val = (val + 1) % (26 ** 5)
+    with open(USAGE_COUNTER_FILE, 'w') as f:
+        f.write(str(val))
+
+    s = ""
+    temp = val
+    for _ in range(5):
+        s = chr(97 + (temp % 26)) + s
+        temp //= 26
+    return s
+
+def crash_handler(exctype, value, tb):
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_path = os.path.join(LOG_DIR, f"crash_{timestamp}.log")
+    with open(log_path, "w") as f:
+        f.write(f"Notriage Crash Log - Version {APP_VERSION} ({APP_COUNTER})\n")
+        f.write(f"Timestamp: {datetime.datetime.now().isoformat()}\n")
+        f.write("=" * 60 + "\n")
+        traceback.print_exception(exctype, value, tb, file=f)
+    print(f"\n[CRITICAL ERROR] Notriage crash logged to: {log_path}\n")
+    sys.exit(1)
+
+sys.excepthook = crash_handler
+
+SHORTHAND_DICT = {
+    "w/": "with", "w/o": "without", "b/t": "between", "ppl": "people",
+    "psn": "person", "n": "and", "ZG": "Zagreb", "HR": "Croatia",
+    "pct": "percent", "tf": "therefore", "hhold": "household", "lang": "language",
+}
+
+def expand_shorthand(text):
+    words = text.split()
+    return " ".join([SHORTHAND_DICT.get(w, w) for w in words])
+
+
+#### attach context menu widget
+
+def attach_context_menu(widget):
+    """Adds a right-click context menu, keyboard undo/redo wiring, and visual flash feedback."""
+    menu = tk.Menu(widget, tearoff=0)
+
+    def do_cut():
+        widget.event_generate("<<Cut>>")
+        flash_widget(widget)
+
+    def do_copy():
+        widget.event_generate("<<Copy>>")
+        flash_widget(widget)
+
+    def do_paste():
+        widget.event_generate("<<Paste>>")
+
+    menu.add_command(label="Cut", command=do_cut)
+    menu.add_command(label="Copy", command=do_copy)
+    menu.add_command(label="Paste", command=do_paste)
+
+    def show_popup(event):
+        widget.focus_set() #ensure the widget gets focus before showing menu
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    widget.bind("<Button-3>", show_popup)
+
+    if isinstance(widget, tk.Text):
+        widget.bind("<Control-z>", lambda e: (widget.edit_undo(), "break")[1])
+        widget.bind("<Control-Z>", lambda e: (widget.edit_undo(), "break")[1])
+        widget.bind("<Control-y>", lambda e: (widget.edit_redo(), "break")[1])
+        widget.bind("<Control-Y>", lambda e: (widget.edit_redo(), "break")[1])
+
+        widget.bind("<Control-c>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
+        widget.bind("<Control-C>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
+        widget.bind("<Control-x>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
+        widget.bind("<Control-X>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
+
+
+####################
+### flash widget function ###
+####################
+
+def flash_widget(widget):
+    """Flashes the text widget background color briefly if enabled in preferences."""
+    settings = load_settings()
+    if not settings.get("visual_feedback", True):
+        return
+
+    duration = settings.get("flash_duration", 300)
+    try:
+        old_bg = widget.cget("background")
+        widget.config(background="#e0f7fa")
+        widget.after(duration, lambda: widget.config(background=old_bg))
+    except Exception:
+        pass
+
+# def flash_widget(widget):
+#     """Flashes the text widget background color briefly for visual confirmation."""
+#     try:
+#         old_bg = widget.cget("background")
+#         widget.config(background="#e0f7fa")
+#         widget.after(150, lambda: widget.config(background=old_bg))
+#     except Exception:
+#         pass
+
+
+
+
+def parse_date_string(date_str):
+    if not date_str or not date_str.strip():
+        return "YYYY-MM-DD", False
+    clean_str = re.sub(r'[,]', '', date_str).strip()
+    if re.match(r'^(20\d{2}|YYYY|20Y{2}|202Y)-(MM|\d{2})-(DD|\d{2})$', clean_str, re.IGNORECASE):
+        return clean_str.upper(), True
+    match_six = re.match(r'^(\d{2})[./-]?(\d{2})[./-]?(\d{2})$', clean_str)
+    if match_six:
+        yy, mm, dd = match_six.groups()
+        return f"20{yy}-{mm}-{dd}", True
+    match_iso = re.match(r'^(\d{4})[./-]?(\d{2})[./-]?(\d{2})$', clean_str)
+    if match_iso:
+        yyyy, mm, dd = match_iso.groups()
+        return f"{yyyy}-{mm}-{dd}", True
+    for fmt in ("%b %d %Y", "%b %d %y", "%d %b %Y", "%d %b %y"):
+        try:
+            dt = datetime.datetime.strptime(clean_str, fmt)
+            return dt.strftime("%Y-%m-%d"), True
+        except ValueError:
+            pass
+    return "YYYY-MM-DD", False
+
+def generate_note_id(content, date_str):
+    now = datetime.datetime.utcnow()
+    utc_hhmm = now.strftime("%H%M")
+    clean_date = date_str.replace("-", "")
+    if len(clean_date) != 8 or not clean_date.isdigit():
+        clean_date = now.strftime("%Y%m%d")
+    words = re.findall(r'\b[a-zA-Z0-9]+\b', content)
+    filtered_words = [w for w in words if w.lower() not in {'the', 'a', 'an'}]
+    key_phrase = "".join(filtered_words)[:12] or "NoteContent"
+    return f"nt-{clean_date}-{utc_hhmm}-{key_phrase}-{get_next_counter()}"
+
+def parse_note_chunk(chunk):
+    lines = [line.strip() for line in chunk.strip().splitlines() if line.strip()]
+    if not lines or lines[0] in ("-30-", "#30#"):
+        return None
+    lines = [l for l in lines if not l.startswith("###")]
+    if not lines:
+        return None
+
+    date_str, is_dated, tags, title = "YYYY-MM-DD", False, [], ""
+    idx = 0
+    possible_date, date_valid = parse_date_string(lines[idx])
+    if date_valid:
+        date_str, is_dated, idx = possible_date, True, idx + 1
+
+    if idx < len(lines):
+        raw_tags = re.split(r'[,/;\s]+', lines[idx])
+        valid_tags = [t.strip().lower() for t in raw_tags if re.match(r'^[a-zA-Z0-9_-]+$', t.strip())]
+        if valid_tags and not lines[idx].startswith('"'):
+            tags, idx = valid_tags, idx + 1
+
+    if not tags:
+        tags = ["sort"]
+
+    if date_str != "YYYY-MM-DD":
+        parts = date_str.split("-")
+        if len(parts) >= 1 and parts[0] != "YYYY": tags.append(parts[0])
+        if len(parts) >= 2 and parts[1] != "MM": tags.append(f"{parts[0]}-{parts[1]}")
+        if len(parts) == 3 and parts[2] != "DD": tags.append(date_str)
+
+    if idx < len(lines) and lines[idx].startswith('"') and lines[idx].endswith('"'):
+        title = lines[idx][1:-1]
+        idx += 1
+
+    content = "\n".join(lines[idx:]).strip()
+    if not content:
+        return None
+
+    if not is_dated:
+        today_iso = datetime.date.today().strftime("%Y-%m-%d")
+        content = f"(entered {today_iso}; original note undated)\n" + content
+
+    note_id = generate_note_id(content, date_str)
+    return {
+        "id": note_id,
+        "date": date_str,
+        "primary_tag": tags[0] if tags else "sort",
+        "tags": list(dict.fromkeys(tags)),
+        "title": title or "(No title provided)",
+        "content": content,
+        "created_at": datetime.datetime.now().isoformat()
+    }
+
+def ingest_file(file_path):
+    if not os.path.exists(file_path):
+        return 0, "File does not exist."
+    with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+        raw_text = f.read()
+
+    for end_tok in ("-30-", "#30#"):
+        if end_tok in raw_text:
+            raw_text = raw_text.split(end_tok)[0]
+
+    chunks = re.split(r'(?m)^(?:\$\$\$|///).*$', raw_text)
+    parsed_notes = [parse_note_chunk(c) for c in chunks if c.strip()]
+    parsed_notes = [n for n in parsed_notes if n]
+
+    if not parsed_notes:
+        return 0, "No valid notes found in file."
+
+    existing_notes = []
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                existing_notes = yaml.safe_load(f) or []
+        except Exception:
+            existing_notes = []
+
+    existing_notes.extend(parsed_notes)
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        yaml.dump(existing_notes, f, default_flow_style=False, allow_unicode=True)
+
+    today_iso = datetime.date.today().strftime("%Y-%m-%d")
+    try:
+        with open(file_path, "a", encoding="utf-8") as f:
+            f.write(f"\n# Note: the contents of this file have been added to Notriage as of {today_iso}\n")
+    except Exception:
+        pass
+
+    return len(parsed_notes), f"Successfully ingested {len(parsed_notes)} notes from {os.path.basename(file_path)}."
+
+class NotriageApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.withdraw() # Hide main window for splash screen
+
+        self.title("Notriage — Note & Data Organizing Utility")
+        self.geometry("900x650")
+        self.minsize(800, 520)
+
+        style = ttk.Style()
+        style.theme_use('default')
+        style.configure('Card.TFrame', background='#ffffff', relief='solid', borderwidth=1)
+        style.configure('CardHeader.TLabel', background='#ffffff', font=("Helvetica", 10, "bold"))
+        style.configure('CardMeta.TLabel', background='#ffffff', font=("Helvetica", 8, "italic"), foreground='#555555')
+        style.configure('CardBody.TLabel', background='#ffffff', font=("Helvetica", 9), foreground='#111111')
+
+        self.expand_shorthand_var = tk.BooleanVar(value=False)
+        self.notes_data = []
+
+        self.load_data()
+        self.setup_ui()
+
+        # Launch 2.5-second splashin window
+        splash = SplashHelper.show_splash(
+            self, SPLASHIN_DIR, duration_ms=2500,
+            title_text="Notriage", subtitle_text=f"Version {APP_VERSION} ({APP_COUNTER})"
+        )
+        self.after(2500, lambda: self.finish_splash(splash))
+
+    def finish_splash(self, splash_win):
+        splash_win.destroy()
+        self.deiconify() # Reveal main interface
+
+    def load_data(self):
+        if os.path.exists(DATA_FILE):
+            try:
+                with open(DATA_FILE, "r", encoding="utf-8") as f:
+                    self.notes_data = yaml.safe_load(f) or []
+            except Exception:
+                self.notes_data = []
+        else:
+            self.notes_data = []
+            # Postel's Law normalization: ensure every note has required schema keys
+        for note in self.notes_data:
+            if isinstance(note, dict) and "primary_tag" not in note:
+                tags = note.get("tags", ["sort"])
+                note["primary_tag"] = tags[0] if tags else "sort"
+
+    def save_data(self):
+        with open(DATA_FILE, "w", encoding="utf-8") as f:
+            yaml.dump(self.notes_data, f, default_flow_style=False, allow_unicode=True)
+
+########################################################
+########################################################
+########################################################
+########################################################
+            ### setup ui
+########################################################
+########################################################
+########################################################
+########################################################
+
+    def setup_ui(self):
+        header_frame = ttk.Frame(self, padding=10)
+        header_frame.pack(side=tk.TOP, fill=tk.X)
+
+        # Left stack: Title on top, version underneath
+        left_stack = ttk.Frame(header_frame)
+        left_stack.pack(side=tk.LEFT, anchor=tk.W)
+
+        title_label = ttk.Label(left_stack, text="Notriage — Note & Data Organizing Utility", font=("Helvetica", 14, "bold"))
+        title_label.pack(anchor=tk.W)
+
+        version_label = ttk.Label(left_stack, text=f"v{APP_VERSION}", font=("Helvetica", 9, "italic"), foreground="#555555")
+        version_label.pack(anchor=tk.W)
+
+        # Right stack: Run counter on top, notes loaded count underneath
+        right_stack = ttk.Frame(header_frame)
+        right_stack.pack(side=tk.RIGHT, anchor=tk.E)
+
+        run_label = ttk.Label(right_stack, text=f"Run counter: {APP_COUNTER}", font=("Helvetica", 10, "italic"))
+        run_label.pack(anchor=tk.E)
+
+        notes_count = len(self.notes_data) if hasattr(self, 'notes_data') else 0
+        notes_loaded_label = ttk.Label(right_stack, text=f"Notes loaded: {notes_count}", font=("Helvetica", 9, "italic"), foreground="#555555")
+        notes_loaded_label.pack(anchor=tk.E)
+
+
+        # header_frame = ttk.Frame(self, padding=10)
+        # header_frame.pack(side=tk.TOP, fill=tk.X)
+        #
+        # title_label = ttk.Label(header_frame, text=f"Notriage — Note & Data Organizing Utility (v{APP_VERSION})", font=("Helvetica", 14, "bold"))
+        # title_label.pack(side=tk.LEFT)
+        #
+        # run_label = ttk.Label(header_frame, text=f"Run counter: {APP_COUNTER}", font=("Helvetica", 10, "italic"))
+        # run_label.pack(side=tk.RIGHT)
+
+        ttk.Separator(self, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=2)
+
+        main_container = ttk.Frame(self, padding=10)
+        main_container.pack(fill=tk.BOTH, expand=True)
+
+        nav_frame = ttk.Frame(main_container, width=200, padding=5)
+        nav_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+
+        self.content_frame = ttk.Frame(main_container, padding=5)
+        self.content_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+
+        menu_items = [
+            ("[1] Search notes", self.show_search_page),
+            ("[2] See recent notes", self.show_recent_page),
+            ("[3] Add a note", self.show_add_page),
+            ("[4] Ingest file", self.show_ingest_page),
+            ("[5] Browse tags", self.show_tags_page),
+            ("[6] See random", self.show_random_note),
+            ("[7] About & Help", self.show_help_page),
+            ("[8] Set preferences", self.show_prefs_page),
+            ("[9] Quit", self.quit_app)
+        ]
+
+        ttk.Label(nav_frame, text="Main Menu", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 10))
+        for label, command in menu_items:
+            ttk.Button(nav_frame, text=label, command=command).pack(fill=tk.X, pady=2)
+
+        def handle_num_shortcut(event, cmd):
+            focused_widget = self.focus_get()
+            # If the cursor is inside a typing box, ignore the shortcut
+            if isinstance(focused_widget, (tk.Entry, ttk.Entry, tk.Text)):
+                return
+            cmd()
+
+        for idx, (_, command) in enumerate(menu_items, start=1):
+            self.bind(str(idx), lambda event, cmd=command: handle_num_shortcut(event, cmd))
+
+        self.show_recent_page()
+
+    def clear_content(self):
+        for widget in self.content_frame.winfo_children():
+            widget.destroy()
+
+    def create_scrollable_card_container(self):
+        container = ttk.Frame(self.content_frame)
+        container.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(container, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        scrollable_frame = ttk.Frame(canvas, padding=5)
+
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        return scrollable_frame
+
+    def delete_note(self, note_id, refresh_callback=None):
+        if messagebox.askyesno("Confirm Deletion", f"Are you sure you want to delete note {note_id}?"):
+            self.load_data()
+            self.notes_data = [n for n in self.notes_data if n.get('id') != note_id]
+            self.save_data()
+            messagebox.showinfo("Deleted", f"Note {note_id} has been deleted.")
+            if refresh_callback:
+                refresh_callback()
+            else:
+                self.show_recent_page()
+
+    def update_note_in_db(self, updated_note, refresh_callback=None):
+        self.load_data()
+        for idx, note in enumerate(self.notes_data):
+            if note.get('id') == updated_note.get('id'):
+                self.notes_data[idx] = updated_note
+                break
+        self.save_data()
+        messagebox.showinfo("Saved", f"Note {updated_note['id']} updated successfully.")
+        if refresh_callback:
+            refresh_callback()
+        else:
+            self.show_recent_page()
+
+#### OPEN FULL VIEWER FUNCTION ###
+
+    def open_full_viewer(self, note, refresh_callback=None):
+        top = tk.Toplevel(self)
+        top.title(f"Note Viewer — {note['id']}")
+        top.geometry("750x550")
+
+        display_content = expand_shorthand(note['content']) if self.expand_shorthand_var.get() else note['content']
+
+        top_bar = ttk.Frame(top, padding=8)
+        top_bar.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(top_bar, text=f"ID: {note['id']}", font=("Helvetica", 9, "bold")).pack(side=tk.LEFT)
+
+        def do_delete():
+            top.destroy()
+            self.delete_note(note['id'], refresh_callback)
+
+        ttk.Button(top_bar, text="Delete Note", command=do_delete).pack(side=tk.RIGHT)
+
+        txt = tk.Text(top, wrap=tk.WORD, padx=10, pady=10)
+        txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        txt.insert(tk.END, f"Date: {note['date']}\nTitle: {note.get('title', '(No title provided)')}\nTags: {', '.join(note.get('tags', []))}\n" + "="*60 + "\n\n" + display_content)
+
+        # Allow mouse highlighting and normal copying, but block typing new text
+        txt.config(state=tk.NORMAL)
+        txt.bind("<Key>", lambda e: "break" if e.keysym not in ("Control_L", "Control_R", "c", "C", "x", "X", "z", "Z", "Insert") else None)
+        # txt.bind("<Key>", lambda e: "break" if e.keysym not in ("Control_L", "Control_R", "c", "C", "Insert") else None)
+
+        # Attach context menu with visual flash
+        attach_context_menu(txt)
+
+#### RENDER NOTE CARD FUNCTION ###########
+
+
+    def render_note_card(self, parent_frame, note, refresh_callback=None):
+        card = ttk.Frame(parent_frame, style='Card.TFrame', padding=12)
+        card.pack(fill=tk.X, pady=6, padx=4)
+
+        header_str = f"[{note['date']}]  {note.get('title', '(No title provided)')}"
+        ttk.Label(card, text=header_str, style='CardHeader.TLabel').pack(anchor=tk.W, pady=(0, 2))
+
+        meta_str = f"ID: {note['id']}  |  Primary Tag: {note['primary_tag']}  |  Tags: {', '.join(note.get('tags', []))}"
+        ttk.Label(card, text=meta_str, style='CardMeta.TLabel').pack(anchor=tk.W, pady=(0, 6))
+
+        display_content = expand_shorthand(note['content']) if self.expand_shorthand_var.get() else note['content']
+        lines = display_content.splitlines()
+        is_truncated = len(lines) > 10
+        preview_text = "\n".join(lines[:10]) + ("\n[... truncated (exceeds 10 lines) ...]" if is_truncated else "")
+
+        ttk.Label(card, text=preview_text, wraplength=620, justify=tk.LEFT, style='CardBody.TLabel').pack(anchor=tk.W, pady=(2, 8))
+
+        btn_frame = ttk.Frame(card, style='Card.TFrame')
+        btn_frame.pack(anchor=tk.W, fill=tk.X)
+
+        ttk.Button(btn_frame, text="Read full note", command=lambda: self.open_full_viewer(note, refresh_callback)).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(btn_frame, text="Delete", command=lambda: self.delete_note(note['id'], refresh_callback)).pack(side=tk.LEFT)
+        ttk.Button(btn_frame, text="Edit", command=lambda: EditHelper.open_editor(self, note, lambda updated: self.update_note_in_db(updated, refresh_callback))).pack(side=tk.LEFT, padx=(5, 0))
+
+
+
+#######################################################
+#######################################################
+             #######################################################
+                 #######################################################
+                     #######################################################
+                         ############################## THE SEARCH PAGE FUNCTION
+                     #######################################################
+                 #######################################################
+             #######################################################
+#######################################################
+#######################################################
+
+    def show_search_page(self):
+        self.clear_content()
+        self.load_data()
+        ttk.Label(self.content_frame, text="Search Notes", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+
+        search_frame = ttk.Frame(self.content_frame)
+        search_frame.pack(anchor=tk.N, fill=tk.X, pady=5)
+        ttk.Label(search_frame, text="Query:").pack(side=tk.LEFT, padx=(0, 5))
+        search_entry = ttk.Entry(search_frame)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
+        search_entry.focus_set()
+
+        # Single unified results area that anchors to the top
+        results_area = ttk.Frame(self.content_frame)
+        results_area.pack(anchor=tk.N, fill=tk.BOTH, expand=True, pady=(5, 0))
+
+        def execute_search():
+            for widget in results_area.winfo_children():
+                widget.destroy()
+
+            query = search_entry.get().strip()
+            if not query:
+                ttk.Label(results_area, text="Please enter a search query.").pack(anchor=tk.W, pady=5)
+                return
+
+            tokens = query.lower().split()
+            matches = []
+
+            for note in self.notes_data:
+                full_text = f"{note.get('title', '')} {' '.join(note.get('tags', []))} {note.get('content', '')}".lower()
+                score = sum(1 for token in tokens if token in full_text)
+                if score > 0: matches.append((score, note))
+
+            matches.sort(key=lambda x: x[0], reverse=True)
+            if not matches:
+                ttk.Label(results_area, text="No matching notes found.").pack(anchor=tk.W, pady=5)
+                return
+
+            canvas = tk.Canvas(results_area, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
+            scroll_frame = ttk.Frame(canvas, padding=5)
+
+            scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+            canvas.configure(yscrollcommand=scrollbar.set)
+
+            canvas.pack(side="left", fill="both", expand=True)
+            scrollbar.pack(side="right", fill="y")
+
+            ttk.Label(scroll_frame, text=f"Found {len(matches)} matching note(s):", font=("Helvetica", 10, "bold")).pack(anchor=tk.W, pady=(0, 5))
+
+            def do_export_search():
+                notes_to_export = [note for score, note in matches]
+                counter_str = get_next_counter()
+                success, msg = ExportHelper.export_notes(notes_to_export, "search", query, counter_str)
+                if success:
+                    messagebox.showinfo("Export Successful", msg)
+                else:
+                    messagebox.showerror("Export Failed", msg)
+
+            ttk.Button(scroll_frame, text="Export these notes", command=do_export_search).pack(anchor=tk.W, pady=(0, 10))
+
+            for score, note in matches:
+                self.render_note_card(scroll_frame, note, refresh_callback=execute_search)
+
+        btn_search = ttk.Button(search_frame, text="Search", command=execute_search)
+        btn_search.pack(side=tk.RIGHT)
+        search_entry.bind("<Return>", lambda event: execute_search())
+
+###################################################
+###################################################
+###################################################
+###################################################
+##### SHOW RECENT PAGE FUNCTION
+###################################################
+###################################################
+###################################################
+###################################################
+
+    def show_recent_page(self):
+        RecentHelper.show_recent_page(self)
+
+#########
+########## show add page function #############
+#########
+
+    def show_add_page(self):
+        self.clear_content()
+        ttk.Label(self.content_frame, text="Add New Note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+
+        form_frame = ttk.Frame(self.content_frame)
+        form_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+
+        ttk.Label(form_frame, text="Date (YYYY-MM-DD):").grid(row=0, column=0, sticky=tk.W, pady=2)
+        date_entry = ttk.Entry(form_frame)
+        date_entry.insert(0, datetime.date.today().strftime("%Y-%m-%d"))
+        date_entry.grid(row=0, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(form_frame, text="Tags (space/comma separated):").grid(row=1, column=0, sticky=tk.W, pady=2)
+        tags_entry = ttk.Entry(form_frame)
+        tags_entry.insert(0, "sort")
+        tags_entry.grid(row=1, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(form_frame, text="Title (optional):").grid(row=2, column=0, sticky=tk.W, pady=2)
+        title_entry = ttk.Entry(form_frame)
+        title_entry.grid(row=2, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(form_frame, text="Note Content:").grid(row=3, column=0, sticky=tk.NW, pady=2)
+        content_text = tk.Text(form_frame, wrap=tk.WORD, height=12, undo=True)
+        content_text.grid(row=3, column=1, sticky=tk.NSEW, pady=2)
+        form_frame.columnconfigure(1, weight=1)
+
+        # Attach right-click context menus to form fields
+        attach_context_menu(date_entry)
+        attach_context_menu(tags_entry)
+        attach_context_menu(title_entry)
+        attach_context_menu(content_text)
+
+
+        def save_new_note():
+            date_val = date_entry.get().strip()
+            tags_val = tags_entry.get().strip()
+            title_val = title_entry.get().strip()
+            content_val = content_text.get("1.0", tk.END).strip()
+
+            if not content_val:
+                return
+
+            tags_list = [t.strip() for t in tags_val.replace(",", " ").split() if t.strip()]
+            if not tags_list:
+                tags_list = ["sort"]
+
+            import time
+            new_id = f"nt-{int(time.time())}"
+
+            new_note = {
+                "id": new_id,
+                "date": date_val,
+                "primary_tag": tags_list[0], #added back to satisfy the app's schema
+                "tags": tags_list,
+                "title": title_val,
+                "content": content_val
+            }
+
+            self.notes_data.insert(0, new_note)
+            self.save_data()
+            self.show_recent_page()
+
+        # Add row scaling so the text box stretches nicely
+        form_frame.rowconfigure(3, weight=1)
+
+        # Place the save button inside the form grid on row 4 so it never gets pushed off-screen
+        btn_frame = ttk.Frame(form_frame)
+        btn_frame.grid(row=4, column=1, sticky=tk.E, pady=(10, 0))
+
+        save_btn = ttk.Button(btn_frame, text="Save Note", command=save_new_note)
+        save_btn.pack(side=tk.RIGHT)
+
+        # btn_frame = ttk.Frame(self.content_frame)
+        # btn_frame.pack(fill=tk.X, pady=(10, 0))
+        #
+        # save_btn = ttk.Button(btn_frame, text="Save Note", command=save_new_note)
+        # save_btn.pack(side=tk.RIGHT)
+
+    def show_ingest_page(self):
+        self.clear_content()
+        ttk.Label(self.content_frame, text="Ingest Unstructured File", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Select a plain-text or markdown file containing notes separated by '$$$' or '///'.", wraplength=500).pack(anchor=tk.W, pady=(0, 10))
+        status_lbl = ttk.Label(self.content_frame, text="", font=("Helvetica", 10, "italic"))
+
+        def select_and_ingest():
+            file_path = filedialog.askopenfilename(title="Select Note Source File", filetypes=[("Text Files", "*.txt"), ("Markdown Files", "*.md"), ("All Files", "*.*")])
+            if file_path:
+                count, msg = ingest_file(file_path)
+                status_lbl.config(text=msg)
+                if count > 0: messagebox.showinfo("Ingestion Complete", msg)
+
+        ttk.Button(self.content_frame, text="Browse & Ingest File", command=select_and_ingest).pack(anchor=tk.W, pady=5)
+        status_lbl.pack(anchor=tk.W, pady=10)
+
+
+        ######### TAGS PAGE /// SHOW TAGS PAGE ###########
+    def show_tags_page(self):
+        self.clear_content()
+        self.load_data()
+        ttk.Label(self.content_frame, text="Browse Tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+
+        tag_counts = {}
+        for note in self.notes_data:
+            for tag in note.get("tags", []):
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        if not tag_counts:
+            ttk.Label(self.content_frame, text="No tags found in storage.").pack(anchor=tk.W)
+            return
+
+        scroll_frame = self.create_scrollable_card_container()
+
+        # Create a container frame for our grid layout
+        grid_container = ttk.Frame(scroll_frame)
+        grid_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        # Loop through sorted tags and arrange them in 3 columns
+        for index, (tag, count) in enumerate(sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)):
+            row_num = index // 3
+            col_num = index % 3
+
+            btn = ttk.Button(grid_container, text=f"{tag} ({count})", command=lambda t=tag: self.filter_notes_by_tag(t))
+            btn.grid(row=row_num, column=col_num, padx=4, pady=4, sticky="ew")
+
+        # Make the columns share equal width
+        for c in range(3):
+            grid_container.columnconfigure(c, weight=1)
+
+
+    def filter_notes_by_tag(self, target_tag):
+        self.clear_content()
+        ttk.Label(self.content_frame, text=f"Notes Tagged: '{target_tag}'", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        matching_notes = [n for n in self.notes_data if target_tag in n.get("tags", [])]
+        if not matching_notes:
+            ttk.Label(self.content_frame, text="No notes found with this tag.").pack(anchor=tk.W)
+            return
+        scroll_frame = self.create_scrollable_card_container()
+
+        def do_export_tag():
+            counter_str = get_next_counter()
+            success, msg = ExportHelper.export_notes(matching_notes, "tag", target_tag, counter_str)
+            if success:
+                messagebox.showinfo("Export Successful", msg)
+            else:
+                messagebox.showerror("Export Failed", msg)
+
+        ttk.Button(scroll_frame, text="Export these notes", command=do_export_tag).pack(anchor=tk.W, pady=(0, 10))
+
+
+        for note in matching_notes:
+            self.render_note_card(scroll_frame, note, refresh_callback=lambda: self.filter_notes_by_tag(target_tag))
+
+    def show_random_note(self):
+        self.clear_content()
+        self.load_data()
+        ttk.Label(self.content_frame, text="Random Note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        if not self.notes_data:
+            ttk.Label(self.content_frame, text="Storage pool is currently empty.").pack(anchor=tk.W)
+            return
+        scroll_frame = self.create_scrollable_card_container()
+        self.render_note_card(scroll_frame, random.choice(self.notes_data), refresh_callback=self.show_random_note)
+
+    def show_help_page(self):
+        self.clear_content()
+        ttk.Label(self.content_frame, text="About & Help", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        help_text = tk.Text(self.content_frame, wrap=tk.WORD)
+        help_text.pack(fill=tk.BOTH, expand=True, pady=5)
+        about_content = (
+            "ABOUT NOTRIAGE\n==============\n"
+            "Notriage ingests raw unstructured notes, normalizes dates and tags, and stores them in a human-readable YAML database.\n\n"
+            "INGESTION FORMAT GUIDELINES\n===========================\n"
+            "1. Separators: Separate notes using lines containing exclusively '$$$' or '///'.\n"
+            "2. Note Block Structure:\n   $$$\n   Oct 15, 2026\n   hhold misc food\n   \"Title of Note\"\n\n   Body text...\n\n"
+            "3. Special Markers:\n   - Lines starting with '###' are comments.\n   - '-30-' ends file reading.\n"
+        )
+        help_text.insert(tk.END, about_content)
+        help_text.config(state=tk.DISABLED)
+
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+### show prefs / show preferences function ######
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+
+
+    def show_prefs_page(self):
+        self.clear_content()
+        settings = load_settings()
+
+        ttk.Label(self.content_frame, text="Preferences", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
+
+        # Checkbox for visual feedback
+        feedback_var = tk.BooleanVar(value=settings.get("visual_feedback", True))
+        chk = ttk.Checkbutton(self.content_frame, text="Show visual feedback on Cut / Copy / Paste", variable=feedback_var)
+        chk.pack(anchor=tk.W, pady=5)
+
+        # Duration entry frame
+        dur_frame = ttk.Frame(self.content_frame)
+        dur_frame.pack(anchor=tk.W, pady=5)
+        ttk.Label(dur_frame, text="Flash duration (milliseconds):").pack(side=tk.LEFT, padx=(0, 5))
+
+        dur_entry = ttk.Entry(dur_frame, width=10)
+        dur_entry.insert(0, str(settings.get("flash_duration", 300)))
+        dur_entry.pack(side=tk.LEFT)
+
+        def save_current_prefs():
+            try:
+                new_dur = int(dur_entry.get().strip())
+            except ValueError:
+                new_dur = 300
+
+            updated_settings = {
+                "visual_feedback": feedback_var.get(),
+                "flash_duration": new_dur
+            }
+            save_settings(updated_settings)
+            messagebox.showinfo("Preferences Saved", "Your accessibility preferences have been saved successfully.")
+
+        ttk.Button(self.content_frame, text="Save Preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
+        ttk.Label(self.content_frame, text=f"Storage File Path:\n{DATA_FILE}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=10)
+
+    # def show_prefs_page(self):
+    #     self.clear_content()
+    #     ttk.Label(self.content_frame, text="Preferences", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
+    #     ttk.Checkbutton(self.content_frame, text="Expand designated shorthand on display", variable=self.expand_shorthand_var).pack(anchor=tk.W, pady=5)
+    #     ttk.Label(self.content_frame, text=f"Storage File Path:\n{DATA_FILE}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=15)
+
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+############## quit app function ################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+#################################################
+
+
+    def quit_app(self):
+        if messagebox.askokcancel("Quit Notriage", "Are you sure you want to exit Notriage?"):
+            splash_out = SplashHelper.show_splash(
+                self, SPLASHOUT_DIR, duration_ms=1500,
+                title_text="Notriage", subtitle_text="Session closed cleanly. Goodbye!"
+            )
+            self.after(1500, lambda: self.finish_exit(splash_out))
+
+
+
+
+    # def finish_exit(self, splash_out):
+    #     splash_out.destroy()
+    #     print(f"\n[NOTRIAGE EXIT] Session closed cleanly. Storage: {DATA_FILE} (Run counter: {APP_COUNTER})\n")
+    #     self.destroy()
+
+def main():
+    app = NotriageApp()
+    app.mainloop()
+
+if __name__ == "__main__":
+    main()

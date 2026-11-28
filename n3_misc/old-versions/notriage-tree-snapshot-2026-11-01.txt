@@ -1,0 +1,34 @@
+.
+├── n3_assets
+│   ├── splashin
+│   │   ├── n3_splashin-aab-pink-sm.png
+│   │   └── notriage-flag-aac.png
+│   └── splashout
+│       ├── n3_splashin-aab-pink-sm-flip-01.png
+│       └── notriage-flag-aac-updown.png
+├── n3_core
+│   ├── notriage.py
+│   └── __pycache__
+│       └── notriage.cpython-314.pyc
+├── n3_helpers
+│   ├── edit_helper.py
+│   ├── export_helper.py
+│   ├── __pycache__
+│   │   ├── edit_helper.cpython-314.pyc
+│   │   ├── export_helper.cpython-314.pyc
+│   │   └── splash_helper.cpython-314.pyc
+│   └── splash_helper.py
+├── n3_misc
+│   ├── notriage-idea.txt
+│   ├── notriage-tree-snapshot-2026-10-31.txt
+│   └── old-versions
+│       ├── notriage-aaa.py
+│       ├── notriage-aab.py
+│       ├── notriage-aac.py
+│       └── old-versions
+│           ├── splash_helper-aaa.py
+│           ├── splash_helper-aab.py
+│           └── splash_helper-aac.py
+└── run_notriage.py
+
+11 directories, 22 files

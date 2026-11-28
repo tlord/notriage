@@ -1,0 +1,268 @@
+2026-10-15
+
+Idea: NOTRIAGE (No Triage / Note Triage)
+
+TUI (GUI?) app.
+
+The idea:
+
+Notriage takes in dead-simple notes contained in plaintext or markdown files that the user specifies either by pointing to a particular note, or by running notriage in a folder that contains one or more suitable files. Notriage creates a better version (sorted / scannable / categorized / searchable) of those notes based on provided dates and tags. Every note becomes part of a single pool of storage, which I suspect could be thought of as a naive database.
+
+Lets you add a new note natively, too, from a menu item.This provides a kind of wizard that includes the date, and prompts for tags.
+
+Why?
+
+I have many scattered notes and text files, and would like to put them in to a more useful, more searchable, more unified format.
+
+Notes:
+
+It is note-, date- and tag-centric: Every note either has at least one tag to start with, or gets one (called "sort") as a placeholder.
+
+Every note also has a date or date placeholder, with flexibility when some or all of the date is unknown.
+Examples:
+
+Date: "2026-10-30" -- This exact day
+Date: "2026-10-DD" -- Sometime in October of 2026
+Date: "2026-MM-DD" -- I know it was 2026, but not sure otherwise
+Date: "202Y-MM-DD" -- Sometime in the 2020s ...
+Date: "20YY-MM-DD" -- It was within this century ...
+Date: "YYYY-MM-DD" -- totally unspecified
+Date: "YYYY-10-31" -- Halloween pics, but year unknown
+Date: "YYYY-12-25" -- Christmas list, year unknown
+Date: "YYYY-06-DD" -- From the annual June picnic, but not sure which year or day
+
+
+Expands (some) shorthand, but only on command, and only on display. Default storage is as originally entered. So you can choose to read a note "Need another coffee maker w/ t right kind f filter" as "Need another coffee maker with the right kind of filter."
+
+Allows you to open any note by searching / scanning, and clicking to open.
+
+When looking at a note, you can also edit it (it's plaintext) and update the tags. Add new ones, delete current ones.
+
+Searchable:
+
+To see all notes from a specified time period, you'd type: "from", then a time descriptor
+(Examples)
+from YYYY
+from YYYYMM
+from YYYY-MM
+from YYYYMMDD or
+from YYYY-MM-DD
+from Today
+from Tue (tue)
+from Tues (tues)
+from Tu. (tu.)
+from Tuesday (tuesday)
+From this month
+from last 3 days
+from last 03 days
+from last month
+from Nov (nov)
+from Nov. (nov.)
+from November (november)
+from this year
+
+To see all notes from with an exact match, you'd type "word", then a sequence which must appear
+(Examples)
+word address
+word Seattle
+word 1798
+
+To see notes tagged XYZ, you'd type "tag", then a tag name.
+(examples)
+
+tag todo
+tag travel
+tag food
+tag contact
+tag hhold
+tag lang
+
+These searches must be combineable -- as in:
+["from tue word Halloween"]
+
+
+INPUT / ENTERING DATA
+
+- An input file contains one or more notes
+
+Each note is separated from others by a line starting with and containing only "$$$" or "///".
+
+Optionally, the divider can be followed by a date. Date format is loose for the input. (2026-10-15 ; 2026/10/15 ; 20261015 ;  Oct 15 26 ;  15 Oct 26 ...) Assume current century if data format has only 6 numerics (261015 or 26/10/15 or 26.10.15)
+
+Directly under the dividing line, optional tags - these can be separated by spaces, commas, slashes, semicolons ... whatever.
+Tags consist of alphanumeric characters, hyphens, and underscores. Explicitly or not, date acts like a tag, too. (So a note entered on October 15, 2026, would be tagged with 2026, 2026-10, and 2026-10-15.)
+Directly under the optional tags, with no blank line, an (optional) quoted title
+
+Then a space (empty line)
+
+Then the note itself.
+
+A $$$ (or other chosen divider) marks the end of one note / beginning of another
+
+A $$$ at the top of a file is ignored. (But the user might want to add one, if they think of the $$$ as the start of a note rather than the end of one.)
+
+### comment lines start with three hashtags; these are ignored in search for content
+
+### Empty notes are ignored.
+
+To keep things clean, the list of notes in a file can be explicitly ended with a "-30-" tag; anything below that is ignored by notriage.
+
+
+
+So this is a valid notes file with three entries:
+
+"$$$
+
+Oct 15, 2026
+hhold misc food coffee
+
+We need a new coffee machine! Let's consider a few espresso machines under $500.
+
+$$$
+apps citztest efyeah quiz usa
+
+Some good questions for the EFYEAH app:
+
+- Which of the following is not one of the critiques that has been made of the Articles of Confederation?
+- In what year did US military advisors first arrive in Vietnam?
+- How large was the Continental army?
+
+$$$
+dreams / obscurities / misc / 2026 / weird
+"My keyboard as an Enigma input device"
+
+Had a weird dream! Saw Denis and Boris, who seemed slightly grumpy that I had a very cool keyboard hooked up to an enigma-looking device, while I gave them only much less expensive gifts.
+
+#30#
+
+
+Inteprets / assigns to categories based on tags provided at at the top of the note
+
+First tag wins -- that's what it considers the primary.
+
+If there's no date? assigns the "unknown" date descriptor YYYY-MM-DD and adds a line at the top of the resulting note: "(entered YYYY-MM-DD; original note undated)" If there are no tags? Assigns tag "sort". Boom -- now it's got at least one tag, and a populated date system. In this system, the idea of a note with zero tags or zero data information is a category error.
+
+
+OUTPUT / VIEWING DATA
+
+1) Important: Keeps the text of all entered notes safe in a nice file (or directory) which can be copied / backed up / etc. and remain human readable, and exportable as very plain text. Though I am mostly ignorant, from my limited knowledge I favor YAML. Not sure how it should be subdivided if the file get large, though, or what "large" realistically means in current times.
+
+Does not destroy or replace an original page of notes, just looks at it as a *source*. Once that source has been ingested, though, Notriage doesn't care about it: Notriage has extracted the text, stored it in its own way. The user can toss the original / source file, or put it in another folder, or whatever.
+
+However, it does the following, if possible:
+Adds a line to the top of each input file that says "Note: the content of this file have been added to Notriage (note-organizing utility) as of YYY_MM-DD"
+
+2) Output can be thought of best by imagining the app's main menu options; the numbering here is tentative but IMO reasonable:
+
+Main menu:
+[1] Search notes
+[2] See recent notes
+[3] Add a note
+[4] Browse tags
+[5] See random
+[6] Get help
+[7] About
+[8] Set preferences
+[9] Quit
+
+What those menu items do:
+
+[1 ]"Search notes" menu / page: Search for anything by name
+
+(This is topmost because I think that is at least tied for most important function.)
+
+(If you enter more than one word, results will match either or both, the results are sorted by how many match.)
+e.g. If you enter Pork fork spork, the results might look like:
+
+Pork, Fork and Spork
+2026-10-11 Note "I like to eat BBQ, and ... "
+
+
+[2] "See recent notes" menu / page:
+
+(Near the top, because recency is important; might want to track down yesterday's notes quickly.)
+
+"Last three days' notes shown below. If you want to see notes going back further, choose from the options below:
+- last 7 days
+- Last 30 days
+- last ___ days
+- Last ____ notes total
+Button: [go!]"
+
+[3] "Add a note" menu / page:
+
+(reasoning: a nice way to add notes if you don't want to be too text-doc centric -- with this, you can pop in a new note with low friction)
+
+Easy fields for:
+- date (prefilled with today as default)
+- tags (must add at least one -- default is "sort")
+- note title (optional)
+- note content
+
+Current entry is autosaved every several (10?) seconds.
+
+Button to finalize / confirm the save.
+Then prompt to Add another? or return to main menu.
+
+[4] Browse tags menu / page:
+
+[5] See random -- takes you to a random note -- not really a menu or a separate page per se.
+
+[6] Get help page: Shows you some examples, explains any dependencies.
+
+[7] About page: Explains the reasoning and use case
+
+[8] Set Preferences: Lets the user set just a few things. Whether to expand shorthand (could be messy / imperfect). Theme colors.
+
+[9] Quit -- triggers "Really quit? / Any other key" confirmation step. Also, on quitting the user will get a nice exit message.
+
+
+Likely tags:
+- todo
+- dreams
+- travel
+- food
+- contact
+- hhold
+- lang
+- family
+- advice
+- remind
+- bdays
+- haha
+- misc
+- sort
+- journal
+- idea
+- tempy
+- research
+
+
+How I imagine the logic of note ingestion to work:
+
+- Each specified source file is scanned by Notetriage, which detects whether it meets the criteria for importing its contents. (plaintext? with at least one line that contains only $$$?). Spits an error if it's not suitable.
+
+- If it does meet the specs for import, and it contains more than one note, Notriage breaks it into chunks, one per note, based on presence of /// or $$$ dividers.
+
+- From each single single-note chunk, the following things are scanned for and identified / extracted:
+    1) Date
+    2) Tag(s)
+    3) Title, if present
+    4) Actual content of the note
+
+- An additional piece of data is created and associated with those 4 things, which is a unique ID for that note, in a form (tentative, but seems reasonable to me):
+
+    Format:   nt-YYYYMMDD-HHMM-first12chars-aaaaa
+    Example:  nt-20261012-0102-OnlyPorkchop-aaabh
+
+    Thats:
+    - "nt" (static)
+    - Year in ISO descending style
+    - Current UTC time in HHMM style (just to add one more unique element)
+    - The first 12 alphanumeric chars of the note, excluding articles (the, a, an ...)
+    - a 5-place alphabetic counter which tracks all uses of the app, and resets to aaaaa after reaching zzzzz, which seems unlikely, but I like overkill.
+
+- The unique ID is associated with the tags, the date info, and the content of the note
+
+- That information is all stored in a file (or collection of files) along with any previously entered notes.
+

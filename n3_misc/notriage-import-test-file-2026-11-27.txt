@@ -1,0 +1,136 @@
+### Examples for Notriage input file
+
+$$$
+
+### That "$$$" above is a separator; until there's another note, it shouldn't be strictly necessary but it's a nice punctuation / habit for the user.
+
+### Below is a well formatted note -- it has below the "$$$" separator an unambiguous date,
+### a line of words separated by ### spaces (to be interpreted as tags), and a quoted title, ### followed by the text of the note proper.
+
+Nov. 26, 2026
+testy torsty testing
+"I LOVE TESTING a first note"
+
+This is the note I want to have, really. Don't shove everything into tags. Do people really ike natto? Gross.
+
+Note #1! This is the end of note number 1!
+
+///
+
+### That "///" above is a separator. It is totally equivalent to "$$$" whenever either of these appears alone on a line.
+
+### Below is another well-formatted note -- it has below the "///" separator an
+### unambiguous date, a line of words separated by spaces (to be interpreted as tags)
+### and a quoted title, followed by the text of the note proper. In this case,
+### there are "date:" "tags:" and "title:" labels explicitly included.
+
+date: Nov. 26, 2026
+tags: testy torsty testing
+title: "I LOVE TESTING when the note is a second note"
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear.
+
+Note #2! This is the end of note number 2!
+
+$$$
+
+### That "$$$" above is a separator. It is totally equivalent to "///" whenever either of these appears alone on a line.
+
+
+### Below is another well-formatted note -- it has below the "///" separator an
+### unambiguous date, a line of words separated by spaces (to be interpreted as tags)
+### and a quoted title, followed by the text of the note proper. In this case,
+### there are "date:" "tags:" and "title:" labels explicitly included, but without colons.
+
+date Nov. 26, 2026
+tags testy torsty testing
+title "I LOVE TESTING a third note"
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear.
+
+Note #3! This is the end of note number 3!
+
+
+///
+
+### Below is another well-formatted note -- it has below the "///" separator an
+### unambiguous date, a line of words separated by spaces (to be interpreted as tags)
+### and a quoted title, followed by the text of the note proper. In this case,
+### there is a "date" label explicitly included (though no year named), but no label for title or tags.
+
+date Nov. 26
+testy torsty testing
+"I LOVE TESTING note #4"
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear.
+
+Note #4! This is the end of note number 4!
+
+
+///
+
+### Below is another well-formatted note -- it has below the "///" separator an
+### unambiguous date, a line of words separated by spaces (to be interpreted as tags)
+### and a quoted title, followed by the text of the note proper. In this case,
+### there is a "date" label explicitly included (though no year named), but no label
+### for title or tags. Those lines for date / title / tags are not in the same order
+### as in the others, though -- they're distinguishable instead by their structure.
+
+"I LOVE TESTING note #5"
+testy torsty testing
+date Nov. 26
+
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear.
+
+Note #5! This is the end of note number 5!
+
+///
+
+### Below is semi-formatted note -- it has below the "///" separator an
+### unambiguous date, and a line of words separated by spaces (to be interpreted as tags)
+### but no quoted title. Those elements are followed by the text of the note proper.
+### In this case, there is a "date" label explicitly included (though no year named),
+### but no label for the tags.
+###
+### Because there's no title specified, notriage would label it with \
+### "No topic specified" or similar.
+
+"I LOVE TESTING note #6"
+date April 22 2027
+
+On April 22 of next year, I will learn to wrestle with monkeys. That is, assuming I can get out of my economics exam which are scheduled for that day, too.
+
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear. Porky porky porky pig.
+
+Note #6! This is the end of note number 6!
+
+$$$
+
+### Below is mostly unformatted note -- it has below the "///"
+### no unambiguous date, no line of words separated only by spaces
+### or commas to be interpreted as tags, and no quoted title.
+### Because there's no title, date, or tags specified, notriage would label it with
+### at minnimum with the "sort" tag, today's date in the absence of a better one, a title / subject / topic line like "No topic specified", and add at the the top of the note "No date, tags, or subject specified in original ingested note."
+
+
+The ocean in France is pretty big. Actually, it's the same ocean that we get in New Jersey anyhow, which is how I know it's so big. I will learn to wrestle with monkeys. That is, assuming I can get out of my economics exam to be held on the moon.
+
+
+This is the next note I want to have, really. Don't shove everything into tags. Paris is nice, I hear. Porky porky porky pig.
+
+Note #7! This is the end of note number 7!
+
+
+##30##
+
+$$$
+
+NOTE NUMBER X! ThIs is NOtE numBER X, AND IT SHOULD BE IGNORED, BecaAUSe it it below that '##30##' above.
+
+
+
+
+
+# Note: the contents of this file have been added to Notriage as of 2026-11-27
