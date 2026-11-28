@@ -18,7 +18,7 @@ Why not?
 
 (Because there are many such projects / apps / utilities out there that probably do a better 
 job, and are in tune with subtleties about which I know nothing? Because this effort is 
-obviously naive, and within the capabilities of any serious first-year high-school programmer? 
+obviously naive, and within the capabilities of any first-year-of-high-school actual programmer?) 
 Those are decent reasons to ignore this! 
 
 Why else not?
