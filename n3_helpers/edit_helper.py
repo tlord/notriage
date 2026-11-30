@@ -2,8 +2,7 @@ import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 import datetime
-
-### ATTACH CONTEXT MENU
+import yaml
 
 
 def attach_context_menu(widget):
@@ -18,6 +17,7 @@ def attach_context_menu(widget):
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
+
     widget.bind("<Button-3>", show_popup)
 
     if isinstance(widget, tk.Text):
@@ -30,15 +30,6 @@ def attach_context_menu(widget):
         widget.bind("<Control-x>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
         widget.bind("<Control-X>", lambda e: widget.after_idle(lambda: flash_widget(widget)))
 
-########################################################
-########################################################
-########################################################
-################## flash widget function
-########################################################
-########################################################
-########################################################
-
-import yaml # Make sure yaml is available or handle it like notriage.py
 
 def flash_widget(widget):
     settings_file = os.path.expanduser("~/.config/notriage/settings.yaml")
@@ -63,56 +54,51 @@ def flash_widget(widget):
     except Exception:
         pass
 
-# def flash_widget(widget):
-#     try:
-#         old_bg = widget.cget("background")
-#         widget.config(background="#e0f7fa")
-#         widget.after(150, lambda: widget.config(background=old_bg))
-#     except Exception:
-#         pass
-
 
 class EditHelper:
     @staticmethod
-    def open_editor(parent, note, save_callback):
+    def open_editor(parent, note, save_callback, private_helper=None):
         """
         Opens a pop-up window to edit an existing note.
         Preserves the note's original ID while updating date, tags, title, and content.
         """
+        orig_had_protected = private_helper.has_protected_tag(note) if private_helper is not None else False
+        initial_content = note.get("content", "")
+
+        if orig_had_protected and private_helper is not None:
+            revealed = private_helper.reveal_note_content(
+                note,
+                parent=parent,
+                reason_text="Enter your password or PIN to edit this private/hush note.",
+            )
+            if revealed is None:
+                return
+            initial_content = revealed
+
         top = tk.Toplevel(parent)
         top.title(f"Edit Note — {note.get('id', '')}")
         top.geometry("650x550")
         top.minsize(550, 450)
 
-        # Header with Note ID display
         header_frame = ttk.Frame(top, padding=10)
         header_frame.pack(fill=tk.X)
-        ttk.Label(
-            header_frame,
-            text=f"Editing Note ID: {note.get('id', '')}",
-            font=("Helvetica", 10, "bold")
-        ).pack(anchor=tk.W)
-
+        ttk.Label(header_frame, text=f"Editing Note ID: {note.get('id', '')}", font=("Helvetica", 10, "bold")).pack(anchor=tk.W)
         ttk.Separator(top, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=2)
 
-        # Form body
         form_frame = ttk.Frame(top, padding=15)
         form_frame.pack(fill=tk.BOTH, expand=True)
 
-        # Date Entry
         ttk.Label(form_frame, text="Date").grid(row=0, column=0, sticky=tk.W, pady=4)
         date_entry = ttk.Entry(form_frame)
         date_entry.insert(0, note.get("date", datetime.date.today().strftime("%Y-%m-%d")))
         date_entry.grid(row=0, column=1, sticky=tk.EW, pady=4)
 
-        # Tags Entry
         ttk.Label(form_frame, text="Tags").grid(row=1, column=0, sticky=tk.W, pady=4)
         tags_entry = ttk.Entry(form_frame)
         existing_tags = ", ".join(note.get("tags", ["sort"]))
         tags_entry.insert(0, existing_tags)
         tags_entry.grid(row=1, column=1, sticky=tk.EW, pady=4)
 
-        # Title Entry
         ttk.Label(form_frame, text="Title").grid(row=2, column=0, sticky=tk.W, pady=4)
         title_entry = ttk.Entry(form_frame)
         raw_title = note.get("title", "")
@@ -120,15 +106,12 @@ class EditHelper:
             title_entry.insert(0, raw_title)
         title_entry.grid(row=2, column=1, sticky=tk.EW, pady=4)
 
-
-        # Content Text Area
         ttk.Label(form_frame, text="Note").grid(row=3, column=0, sticky=tk.NW, pady=4)
 
         content_text = tk.Text(form_frame, wrap=tk.WORD, height=12, undo=True)
-        content_text.insert("1.0", note.get("content", ""))
+        content_text.insert("1.0", initial_content)
         content_text.grid(row=3, column=1, sticky=tk.NSEW, pady=4)
 
-        # Attach right-click context menus, undo, and visual feedback to all fields
         attach_context_menu(date_entry)
         attach_context_menu(tags_entry)
         attach_context_menu(title_entry)
@@ -136,17 +119,6 @@ class EditHelper:
 
         form_frame.columnconfigure(1, weight=1)
         form_frame.rowconfigure(3, weight=1)
-
-
-        ##########################
-        ##########################
-        ##########################
-        ##########################
-        # Save and Cancel Buttons
-        ##########################
-        ##########################
-        ##########################
-        ##########################
 
         has_unsaved_changes = {"modified": False}
         autosave_var = tk.BooleanVar(value=True)
@@ -218,17 +190,12 @@ class EditHelper:
         def mark_modified(event=None):
             has_unsaved_changes["modified"] = True
 
-        # Bind typing events in all input boxes to mark changes as unsaved
         date_entry.bind("<Key>", mark_modified)
         tags_entry.bind("<Key>", mark_modified)
         title_entry.bind("<Key>", mark_modified)
         content_text.bind("<Key>", mark_modified)
 
-        def perform_save(close_window=True, silent_empty=False):
-            """
-            Saves the note contents. If close_window is False, it keeps the editor
-            open so you can continue working without interruption.
-            """
+        def perform_save(close_window=True, silent_empty=False, is_autosave=False):
             new_date = date_entry.get().strip()
             new_tags_raw = tags_entry.get().strip()
             new_title = title_entry.get().strip()
@@ -243,16 +210,29 @@ class EditHelper:
             if not tags_list:
                 tags_list = ["sort"]
 
-            # Update the note object while keeping the original ID
+            now_has_protected = private_helper.has_protected_tag(tags_list) if private_helper is not None else False
+            if private_helper is not None and (orig_had_protected or now_has_protected):
+                if is_autosave and not private_helper.is_unlocked():
+                    return False
+                if not private_helper.ensure_unlocked(
+                    parent=top,
+                    reason_text="Enter your password or PIN to save or modify 'private' / 'hush' tags.",
+                ):
+                    return False
+
             note["date"] = new_date or "YYYY-MM-DD"
             note["tags"] = list(dict.fromkeys(tags_list))
             note["primary_tag"] = tags_list[0]
             note["title"] = new_title or "(No title provided)"
             note["content"] = new_content
+            if now_has_protected:
+                note["_plain_content"] = new_content
+            else:
+                note.pop("_plain_content", None)
+                note.pop("private_payload", None)
 
             save_callback(note)
 
-            # Reset modified flag since we just saved successfully
             has_unsaved_changes["modified"] = False
 
             saved_msg = format_saved_message(new_title)
@@ -290,7 +270,7 @@ class EditHelper:
             if is_closing["closing"] or not top.winfo_exists():
                 return
             if autosave_var.get() and has_unsaved_changes["modified"]:
-                perform_save(close_window=False, silent_empty=True)
+                perform_save(close_window=False, silent_empty=True, is_autosave=True)
             if autosave_var.get() and not is_closing["closing"] and top.winfo_exists():
                 autosave_timer_id["id"] = top.after(15000, autosave_tick)
 
@@ -304,7 +284,6 @@ class EditHelper:
             if autosave_var.get() and not is_closing["closing"]:
                 autosave_timer_id["id"] = top.after(15000, autosave_tick)
 
-        # Handle clicking the corner "X" close button safely
         def on_window_close():
             if has_unsaved_changes["modified"]:
                 if messagebox.askyesno("Unsaved Changes", "You have unsaved changes in this note. Would you like to save before closing?", parent=top):
@@ -314,7 +293,6 @@ class EditHelper:
 
         top.protocol("WM_DELETE_WINDOW", on_window_close)
 
-        # Save and Cancel Buttons container
         btn_frame = ttk.Frame(top, padding=10)
         btn_frame.pack(fill=tk.X)
 

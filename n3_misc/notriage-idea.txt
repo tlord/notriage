@@ -6,15 +6,23 @@ TUI (GUI?) app.
 
 The idea:
 
-Notriage takes in dead-simple notes contained in plaintext or markdown files that the user specifies either by pointing to a particular note, or by running notriage in a folder that contains one or more suitable files. Notriage creates a better version (sorted / scannable / categorized / searchable) of those notes based on provided dates and tags. Every note becomes part of a single pool of storage, which I suspect could be thought of as a naive database.
+Notriage is a simple information organizer.
 
-Lets you add a new note natively, too, from a menu item.This provides a kind of wizard that includes the date, and prompts for tags.
+It can either act as a frontend for entering new notes, or ingest lightly-formatted notes contained in plaintext files (singly, or in batches).
+
+Notriage creates a better version (scannable / categorized / searchable) of those notes based on provided dates and tags. Tags and dates can be provided later, too.
 
 Why?
 
-I have many scattered notes and text files, and would like to put them in to a more useful, more searchable, more unified format.
+I have many scattered notes and text files, and would like to put them in to a more useful, more searchable, more unified format. I'll never capture them all, but so far, this has already proven useful.
+
+Why not?
+
+(Because there are many such projects / apps / utilities out there that probably do a better job, and are in tune with subtleties about which I know nothing? Because this effort is straighfrotwardly naive? Those are decent reasons to ignore this!)
 
 Notes:
+
+Notriage is plain-text and YAML oriented. If everything but the file containing notes is lost, those notes should still be straightforwardly human-readable.
 
 It is note-, date- and tag-centric: Every note either has at least one tag to start with, or gets one (called "sort") as a placeholder.
 
@@ -240,7 +248,7 @@ Likely tags:
 
 How I imagine the logic of note ingestion to work:
 
-- Each specified source file is scanned by Notetriage, which detects whether it meets the criteria for importing its contents. (plaintext? with at least one line that contains only $$$?). Spits an error if it's not suitable.
+- Each specified source file is scanned by Nottriage, which detects whether it meets the criteria for importing its contents. (plaintext? with at least one line that contains only $$$?). Spits an error if it's not suitable.
 
 - If it does meet the specs for import, and it contains more than one note, Notriage breaks it into chunks, one per note, based on presence of /// or $$$ dividers.
 

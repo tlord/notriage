@@ -1,4 +1,4 @@
-misc/
+n3_misc/
 __pycache__/
 *.pyc
 .DS_Store

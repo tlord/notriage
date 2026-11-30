@@ -74,6 +74,7 @@ from edit_helper import EditHelper
 from recent_helper import RecentHelper
 from info_helper import InfoHelper
 from date_helper import normalize_date
+from search_helper import SearchHelper
 
 APP_NAME = "Notriage"
 APP_VERSION = "0.0.3"
@@ -588,7 +589,7 @@ class NotriageApp(tk.Tk):
 
         menu_items = [
             ("[1] Recent notes", self.show_recent_page),
-            ("[2] Search notes", self.show_search_page),
+            ("[2] Search", self.show_search_page),
             ("[3] Add a note", self.show_add_page),
             ("[4] Ingest file", self.show_ingest_page),
             ("[5] Browse tags", self.show_tags_page),
@@ -839,73 +840,7 @@ class NotriageApp(tk.Tk):
 
 
     def show_search_page(self):
-        self.clear_content()
-        self.load_data()
-        ttk.Label(self.content_frame, text="Search Notes", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
-
-        search_frame = ttk.Frame(self.content_frame)
-        search_frame.pack(anchor=tk.N, fill=tk.X, pady=5)
-        ttk.Label(search_frame, text="Query:").pack(side=tk.LEFT, padx=(0, 5))
-        search_entry = ttk.Entry(search_frame)
-        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
-        search_entry.focus_set()
-
-        # Single unified results area that anchors to the top
-        results_area = ttk.Frame(self.content_frame)
-        results_area.pack(anchor=tk.N, fill=tk.BOTH, expand=True, pady=(5, 0))
-
-        def execute_search():
-            for widget in results_area.winfo_children():
-                widget.destroy()
-
-            query = search_entry.get().strip()
-            if not query:
-                ttk.Label(results_area, text="Please enter a search query.").pack(anchor=tk.W, pady=5)
-                return
-
-            tokens = query.lower().split()
-            matches = []
-
-            for note in self.notes_data:
-                full_text = f"{note.get('title', '')} {' '.join(note.get('tags', []))} {note.get('content', '')}".lower()
-                score = sum(1 for token in tokens if token in full_text)
-                if score > 0: matches.append((score, note))
-
-            matches.sort(key=lambda x: x[0], reverse=True)
-            if not matches:
-                ttk.Label(results_area, text="No matching notes found.").pack(anchor=tk.W, pady=5)
-                return
-
-            canvas = tk.Canvas(results_area, highlightthickness=0)
-            scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
-            scroll_frame = ttk.Frame(canvas, padding=5)
-
-            scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-            canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-            canvas.configure(yscrollcommand=scrollbar.set)
-
-            canvas.pack(side="left", fill="both", expand=True)
-            scrollbar.pack(side="right", fill="y")
-
-            ttk.Label(scroll_frame, text=f"Found {len(matches)} matching note(s):", font=("Helvetica", 10, "bold")).pack(anchor=tk.W, pady=(0, 5))
-
-            def do_export_search():
-                notes_to_export = [note for score, note in matches]
-                counter_str = get_next_counter()
-                success, msg = ExportHelper.export_notes(notes_to_export, "search", query, counter_str)
-                if success:
-                    messagebox.showinfo("Export Successful", msg)
-                else:
-                    messagebox.showerror("Export Failed", msg)
-
-            ttk.Button(scroll_frame, text="Export these notes", command=do_export_search).pack(anchor=tk.W, pady=(0, 10))
-
-            for score, note in matches:
-                self.render_note_card(scroll_frame, note, refresh_callback=execute_search)
-
-        btn_search = ttk.Button(search_frame, text="Search", command=execute_search)
-        btn_search.pack(side=tk.RIGHT)
-        search_entry.bind("<Return>", lambda event: execute_search())
+        SearchHelper.show_search_page(self)
 
 ###################################################
 ###################################################
