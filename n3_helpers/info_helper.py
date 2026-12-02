@@ -1,5 +1,9 @@
+import datetime
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
+
+from primer_helper import PrimerHelper
+
 
 class InfoHelper:
     """
@@ -46,6 +50,23 @@ class InfoHelper:
             wraplength=600,
             justify=tk.LEFT
         ).pack(anchor=tk.W)
+
+        def insert_starter_notes():
+            if not hasattr(app_instance, "notes_data") or not isinstance(app_instance.notes_data, list):
+                app_instance.notes_data = []
+            app_instance.notes_data, added = PrimerHelper.add_primer_notes_to_list(app_instance.notes_data)
+            if hasattr(app_instance, "save_data"):
+                app_instance.save_data()
+            messagebox.showinfo(
+                "Primer Notes Added",
+                f"Added {added} starter/primer notes dated {datetime.date.today().strftime('%Y-%m-%d')} to your current pool.",
+            )
+
+        ttk.Button(
+            card_about,
+            text="Add starter / primer notes",
+            command=insert_starter_notes,
+        ).pack(anchor=tk.W, pady=(8, 0))
 
         # =========================================================================
         # CARD 2: FILE INGESTION FORMAT GUIDELINES

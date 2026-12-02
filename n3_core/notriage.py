@@ -3,6 +3,9 @@
 # Base Name: notriage
 # Version: 0.0.3 (aae)
 # Functional Summary: Python/Tkinter GUI application for ingesting, categorizing, search-indexing, and browsing unstructured plain-text notes.
+# Note: As of this note (but subject to possible change), notes are stored in:
+# /home/your_username/.config/notriage/notes.yaml
+#
 # --- Python Executable Wrapper ---
 """:"
 exec python3 "$0" "$@"
@@ -13,6 +16,8 @@ import os
 import re
 import time
 import random
+import shutil
+import socket
 import datetime
 import traceback
 
@@ -22,7 +27,7 @@ if sys.version_info < (3, 9):
 missing = []
 try:
     import tkinter as tk
-    from tkinter import ttk, filedialog, messagebox
+    from tkinter import ttk, filedialog, messagebox, simpledialog
     import tkinter.messagebox as messagebox
 except ImportError:
     missing.append("Tkinter (Arch/CachyOS: 'sudo pacman -S tk' | Debian/Ubuntu: 'sudo apt install python3-tk')")
@@ -73,6 +78,9 @@ from info_helper import InfoHelper
 from date_helper import normalize_date
 from search_helper import SearchHelper
 from private_note_helper import PrivateNoteHelper, LOCKED_CONTENT_PLACEHOLDER
+from primer_helper import PrimerHelper
+from tag_helper import TagHelper
+
 
 APP_NAME = "Notriage"
 APP_VERSION = "0.0.3"
@@ -82,6 +90,165 @@ DATA_FILE = os.path.join(CONFIG_DIR, "notes.yaml")
 LOG_DIR = os.path.join(CONFIG_DIR, "logs")
 
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.yaml")
+DAILY_ID_COUNTER_FILE = os.path.join(CONFIG_DIR, "daily_id_counter.yaml")
+
+N3_FILENAME_PATTERN = re.compile(r"^n3-\d{7}[a-z]{2}-[a-z0-9-]{7}-[a-z0-9-]{4}\.yaml$")
+
+FILE_HEADER_COMMENT = """# This file contains notes formatted for the notetaking utility called 'Notriage.' However, each entry (note) is intended for easy reading by humans or software. The exact formatting may vary, but each entry should contain at least the following:
+# - A title (which may be a placeholder, like "No title provided" -- them's the breaks).
+# - The content of the note itself
+# - At least one tag (which again may be a placeholder)
+# - The time the note was first created
+# - A date relevant to the note -- this might be a note tied to the content, like July 4, 1776, or -- more likely -- the same date as the note's creation
+# - A (probably) unique ID. This is meant to reduce the possibility of clashing, duplication, or overwriting if multiple files are combined. You shouldn't have to worry about it.
+#
+# It would be best not to hand-edit this file unless you don't mind the risk of data loss. If you feel you must edit it, working on a copy would be a good idea.
+"""
+
+
+def normalize_host7(raw_host=None):
+    host_source = raw_host if raw_host is not None else socket.gethostname()
+    short_host = str(host_source or "").split(".")[0].strip().lower()
+    cleaned = re.sub(r"[^a-z0-9]", "", short_host)[:7]
+    if not cleaned:
+        cleaned = "host"
+    return cleaned.ljust(7, "-")
+
+
+def normalize_topic4(raw_topic=None):
+    cleaned = re.sub(r"[^a-z0-9]", "", str(raw_topic or "").strip().lower())[:4]
+    if not cleaned:
+        return "genl"
+    return cleaned.ljust(4, "-") if len(cleaned) < 4 else cleaned
+
+
+def _next_same_day_xx(directory, yyyyddd, host7, topic4):
+    target_dir = directory or CONFIG_DIR
+    for idx in range(26 ** 2):
+        xx = _encode_base26_two(idx)
+        candidate = f"n3-{yyyyddd}{xx}-{host7}-{topic4}.yaml"
+        if not os.path.exists(os.path.join(target_dir, candidate)):
+            return xx
+    return "zz"
+
+
+def build_n3_note_filename(
+    dt_obj=None,
+    directory=None,
+    hostname=None,
+    topic_slug="genl",
+    xx_code=None,
+):
+    d = dt_obj or datetime.date.today()
+    yyyyddd = f"{d.year}{d.timetuple().tm_yday:03d}"
+    host7 = normalize_host7(hostname)
+    topic4 = normalize_topic4(topic_slug)
+    xx = xx_code if xx_code else _next_same_day_xx(directory or CONFIG_DIR, yyyyddd, host7, topic4)
+    return f"n3-{yyyyddd}{xx}-{host7}-{topic4}.yaml"
+
+
+def is_standard_n3_filename(file_path):
+    base = os.path.basename(str(file_path or "").strip())
+    return bool(N3_FILENAME_PATTERN.match(base))
+
+
+def create_timestamped_backup(file_path):
+    if not file_path or not os.path.exists(file_path):
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_path = f"{file_path}.bak_{stamp}"
+    shutil.copy2(file_path, backup_path)
+    return backup_path
+
+
+def _canonical_note_signature(note):
+    if not isinstance(note, dict):
+        return repr(note)
+    sig_obj = {k: v for k, v in note.items() if k not in ("viewed_at",)}
+    return repr(sorted(sig_obj.items()))
+
+
+def merge_note_lists(existing_notes, incoming_notes):
+    """
+    Merges incoming_notes into existing_notes by note 'id'.
+    Skips exact duplicates and keeps both entries when two records share an 'id'
+    with different content/fields so no edits are lost.
+    """
+    merged = []
+    seen_exact = set()
+    by_id = {}
+
+    def add_record(rec):
+        if not isinstance(rec, dict):
+            return
+        sig = _canonical_note_signature(rec)
+        if sig in seen_exact:
+            return
+        seen_exact.add(sig)
+        nid = str(rec.get("id") or "").strip()
+        if nid:
+            by_id.setdefault(nid, []).append(rec)
+        merged.append(rec)
+
+    for item in (existing_notes or []):
+        add_record(item)
+    for item in (incoming_notes or []):
+        add_record(item)
+
+    return merged
+
+
+def _format_ordinal_unix_stamp(value):
+    if value is None or value == "":
+        return value
+    s = str(value).strip()
+    if re.match(r"^\d{7}-\d+$", s):
+        return s
+    dt_obj = None
+    if re.match(r"^\d+(\.\d+)?$", s):
+        try:
+            dt_obj = datetime.datetime.fromtimestamp(float(s))
+        except Exception:
+            dt_obj = None
+    if dt_obj is None:
+        try:
+            dt_obj = datetime.datetime.fromisoformat(s)
+        except Exception:
+            return value
+    d_val = dt_obj.date()
+    unix_ts = int(dt_obj.timestamp())
+    return f"{d_val.year}{d_val.timetuple().tm_yday:03d}-{unix_ts}"
+
+
+def _order_note_for_yaml(note):
+    if not isinstance(note, dict):
+        return note
+    ordered = {}
+    for key in ("title", "date", "created_at", "tags", "content", "id"):
+        if key in note:
+            if key == "created_at":
+                ordered[key] = _format_ordinal_unix_stamp(note[key])
+            else:
+                ordered[key] = note[key]
+    for key, val in note.items():
+        if key == "primary_tag" or key in ordered:
+            continue
+        if key in ("updated_at", "viewed_at"):
+            ordered[key] = _format_ordinal_unix_stamp(val)
+        else:
+            ordered[key] = val
+    return ordered
+
+
+def _dump_notes_yaml(notes_list, file_obj):
+    prepared = [_order_note_for_yaml(n) for n in (notes_list or [])]
+    dumped = yaml.safe_dump(prepared, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    spaced = re.sub(r"(?m)^(- title:)", r"\n\n\1", dumped)
+    if spaced.startswith("\n\n"):
+        spaced = spaced[2:]
+    file_obj.write(FILE_HEADER_COMMENT)
+    file_obj.write("\n")
+    file_obj.write(spaced)
 
 
 def load_settings():
@@ -120,6 +287,178 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
 USAGE_COUNTER_FILE = os.path.join(CONFIG_DIR, "counter.txt")
+
+INSTALL_ID_FILE = os.path.join(CONFIG_DIR, "install_id.txt")
+
+
+def normalize_install_code(raw_val):
+    cleaned = re.sub(r"[^a-z0-9]", "", (raw_val or "").strip().lower())
+    if len(cleaned) >= 3:
+        return cleaned[:3]
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    while len(cleaned) < 3:
+        cleaned += random.choice(alphabet)
+    return cleaned
+
+
+def get_or_create_install_id():
+    if os.path.exists(INSTALL_ID_FILE):
+        try:
+            with open(INSTALL_ID_FILE, "r", encoding="utf-8") as f:
+                existing = f.read().strip().lower()
+                if re.match(r"^[a-z0-9]{3}$", existing):
+                    return existing
+        except Exception:
+            pass
+    install_id = normalize_install_code("")
+    try:
+        with open(INSTALL_ID_FILE, "w", encoding="utf-8") as f:
+            f.write(install_id)
+    except Exception:
+        pass
+    return install_id
+
+
+def set_install_id(raw_val):
+    code = normalize_install_code(raw_val)
+    try:
+        with open(INSTALL_ID_FILE, "w", encoding="utf-8") as f:
+            f.write(code)
+    except Exception:
+        pass
+    return code
+
+
+def _encode_base26_two(num):
+    val = max(0, int(num)) % (26 ** 2)
+    first = chr(97 + (val // 26))
+    second = chr(97 + (val % 26))
+    return f"{first}{second}"
+
+
+def _next_utc_day_counter_code(tag5="-----"):
+    utc_day_key = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    state = {"utc_day": utc_day_key, "counts": {}}
+    if os.path.exists(DAILY_ID_COUNTER_FILE):
+        try:
+            with open(DAILY_ID_COUNTER_FILE, "r", encoding="utf-8") as f:
+                loaded = yaml.safe_load(f)
+                if isinstance(loaded, dict):
+                    if loaded.get("utc_day") == utc_day_key and isinstance(loaded.get("counts"), dict):
+                        state["counts"] = dict(loaded["counts"])
+        except Exception:
+            pass
+
+    cur_val = int(state["counts"].get(tag5, 0))
+    code = _encode_base26_two(cur_val)
+    state["counts"][tag5] = (cur_val + 1) % (26 ** 2)
+
+    try:
+        with open(DAILY_ID_COUNTER_FILE, "w", encoding="utf-8") as f:
+            yaml.dump(state, f, default_flow_style=False, allow_unicode=True)
+    except Exception:
+        pass
+
+    return code
+
+
+def _format_tag5(tags, parent=None, interactive=False):
+    code5, _, _ = TagHelper.resolve_tag5(tags, parent=parent, interactive=interactive)
+    return code5
+
+
+def _to_ordinal_yyyyddd(date_str=None, created_at_str=None):
+    if created_at_str:
+        s = str(created_at_str).strip()
+        m_stamp = re.match(r"^(\d{7})-\d+$", s)
+        if m_stamp:
+            return m_stamp.group(1)
+        try:
+            dt_obj = datetime.datetime.fromisoformat(s)
+            d_val = dt_obj.date()
+            return f"{d_val.year}{d_val.timetuple().tm_yday:03d}"
+        except Exception:
+            pass
+
+    if date_str:
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", str(date_str).strip())
+        if m:
+            try:
+                d_val = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                return f"{d_val.year}{d_val.timetuple().tm_yday:03d}"
+            except Exception:
+                pass
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc).date()
+    return f"{now_utc.year}{now_utc.timetuple().tm_yday:03d}"
+
+
+def get_username_slug():
+    raw_user = os.environ.get("USER") or os.environ.get("LOGNAME") or "user"
+    slug = re.sub(r"[^a-z0-9]+", "-", raw_user.strip().lower()).strip("-")
+    return slug or "user"
+
+
+def format_ordinal_alpha_day(dt_obj=None, directory=None, prefix="", suffix=""):
+    d = dt_obj or datetime.date.today()
+    yday = f"{d.timetuple().tm_yday:03d}"
+    base = f"{d.year}{yday}"
+    for ch in "abcdefghijklmnopqrstuvwxyz":
+        token = f"{base}{ch}"
+        candidate = f"{prefix}{token}{suffix}"
+        if not directory or not os.path.exists(os.path.join(directory, candidate)):
+            return token
+    return f"{base}z"
+
+
+def build_new_pool_filename(pool_name="notes", directory=None):
+    return build_n3_note_filename(
+        dt_obj=datetime.date.today(),
+        directory=directory,
+        topic_slug=pool_name,
+    )
+
+
+def _read_notes_and_meta(file_path):
+    default_meta = {
+        "app": "notriage",
+        "pool": "notes",
+        "install_id": get_or_create_install_id(),
+        "created_at": datetime.datetime.now().isoformat(),
+        "updated_at": datetime.datetime.now().isoformat(),
+    }
+    if not os.path.exists(file_path):
+        return [], dict(default_meta)
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            loaded = yaml.safe_load(f)
+    except Exception:
+        return [], dict(default_meta)
+
+    if isinstance(loaded, list):
+        return loaded, dict(default_meta)
+    if isinstance(loaded, dict) and isinstance(loaded.get("notes"), list):
+        meta = dict(default_meta)
+        for k in ("app", "pool", "install_id", "created_at", "updated_at"):
+            if k in loaded and loaded[k]:
+                meta[k] = loaded[k]
+        return loaded["notes"], meta
+    return [], dict(default_meta)
+
+
+def _write_notes_with_meta(file_path, notes_list, meta=None, pool_name="notes"):
+    now_iso = datetime.datetime.now().isoformat()
+    base_meta = dict(meta) if isinstance(meta, dict) else {}
+    doc = {
+        "app": base_meta.get("app") or "notriage",
+        "pool": base_meta.get("pool") or pool_name or "notes",
+        "install_id": base_meta.get("install_id") or get_or_create_install_id(),
+        "created_at": base_meta.get("created_at") or now_iso,
+        "updated_at": now_iso,
+        "notes": [_order_note_for_yaml(n) for n in (notes_list or [])],
+    }
+    with open(file_path, "w", encoding="utf-8") as f:
+        yaml.dump(doc, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
 
 def get_next_counter():
@@ -229,16 +568,26 @@ def parse_date_string(date_str):
     return normalize_date(date_str)
 
 
-def generate_note_id(content, date_str):
-    now = datetime.datetime.utcnow()
-    utc_hhmm = now.strftime("%H%M")
-    clean_date = date_str.replace("-", "")
-    if len(clean_date) != 8 or not clean_date.isdigit():
-        clean_date = now.strftime("%Y%m%d")
-    words = re.findall(r"\b[a-zA-Z0-9]+\b", content)
-    filtered_words = [w for w in words if w.lower() not in {"the", "a", "an"}]
-    key_phrase = "".join(filtered_words)[:12] or "NoteContent"
-    return f"nt-{clean_date}-{utc_hhmm}-{key_phrase}-{get_next_counter()}"
+def generate_note_id(content=None, date_str=None, tags=None, created_at_str=None, existing_ids=None, seq_index=None, parent=None, interactive=False):
+    yyyyddd = _to_ordinal_yyyyddd(date_str=date_str, created_at_str=created_at_str)
+    xxx = get_or_create_install_id()
+    tag5 = _format_tag5(tags or [], parent=parent, interactive=interactive)
+    taken = set(existing_ids or ())
+
+    if seq_index is not None:
+        for offset in range(26 ** 2):
+            zz = _encode_base26_two(seq_index + offset)
+            candidate = f"n3-{yyyyddd}-{xxx}-{zz}-{tag5}"
+            if candidate not in taken:
+                return candidate
+
+    for _ in range(26 ** 2):
+        zz = _next_utc_day_counter_code(tag5=tag5)
+        candidate = f"n3-{yyyyddd}-{xxx}-{zz}-{tag5}"
+        if candidate not in taken:
+            return candidate
+
+    return f"n3-{yyyyddd}-{xxx}-zz-{tag5}"
 
 
 def _extract_quoted_title(line):
@@ -397,15 +746,22 @@ def parse_note_chunk(chunk):
             tags.append(date_str)
 
     deduped_tags = list(dict.fromkeys(tags))
-    note_id = generate_note_id(content, date_str)
+    resolved_code5, _, _ = TagHelper.resolve_tag5(deduped_tags, parent=None, interactive=False)
+    _ = resolved_code5
+    created_ts = _format_ordinal_unix_stamp(datetime.datetime.now().isoformat())
+    note_id = generate_note_id(
+        content=content,
+        date_str=date_str,
+        tags=deduped_tags,
+        created_at_str=created_ts,
+    )
     return {
-        "id": note_id,
-        "date": date_str,
-        "primary_tag": deduped_tags[0] if deduped_tags else "sort",
-        "tags": deduped_tags,
         "title": title or "(No title provided)",
+        "date": date_str,
+        "created_at": created_ts,
+        "tags": deduped_tags,
         "content": content,
-        "created_at": datetime.datetime.now().isoformat(),
+        "id": note_id,
     }
 
 
@@ -432,10 +788,11 @@ def ingest_file(file_path, app_instance=None):
         ):
             return 0, "Ingestion canceled because 'private' or 'hush' notes were not unlocked."
 
+    target_path = getattr(app_instance, "active_notes_file", None) or DATA_FILE
     existing_notes = []
-    if os.path.exists(DATA_FILE):
+    if os.path.exists(target_path):
         try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
+            with open(target_path, "r", encoding="utf-8") as f:
                 existing_notes = yaml.safe_load(f) or []
         except Exception:
             existing_notes = []
@@ -446,8 +803,8 @@ def ingest_file(file_path, app_instance=None):
         if priv_helper is not None
         else existing_notes
     )
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        yaml.dump(to_write, f, default_flow_style=False, allow_unicode=True)
+    with open(target_path, "w", encoding="utf-8") as f:
+        _dump_notes_yaml(to_write, f)
 
     today_iso = datetime.date.today().strftime("%Y-%m-%d")
     try:
@@ -482,6 +839,9 @@ class NotriageApp(tk.Tk):
         self.notes_data = []
         self._add_note_leave_guard = None
         self.active_note_windows = {}
+        self.active_notes_file = self._resolve_initial_notes_file()
+        self.notes_loaded_label = None
+        self.active_file_bar_label = None
 
         self.private_helper = PrivateNoteHelper(self)
         self.load_data()
@@ -493,15 +853,143 @@ class NotriageApp(tk.Tk):
         )
         self.after(2500, lambda: self.finish_splash(splash))
 
+    def _resolve_initial_notes_file(self):
+        if os.path.exists(DATA_FILE):
+            return DATA_FILE
+        n3_files = sorted(
+            f for f in os.listdir(CONFIG_DIR)
+            if N3_FILENAME_PATTERN.match(f)
+        )
+        if n3_files:
+            return os.path.join(CONFIG_DIR, n3_files[-1])
+        return os.path.join(CONFIG_DIR, build_n3_note_filename(directory=CONFIG_DIR))
+
     def finish_splash(self, splash_win):
         splash_win.destroy()
         self.deiconify()
 
+    def _refresh_header_status(self):
+        notes_count = len(self.notes_data) if hasattr(self, "notes_data") else 0
+        if self.notes_loaded_label and self.notes_loaded_label.winfo_exists():
+            self.notes_loaded_label.config(text=f"Notes loaded: {notes_count}")
+        active_path = getattr(self, "active_notes_file", None) or DATA_FILE
+        if self.active_file_bar_label and self.active_file_bar_label.winfo_exists():
+            self.active_file_bar_label.config(text=f"File: {os.path.basename(active_path)}")
+
+    def _ui_open_note_file(self, return_to_prefs=False):
+        if callable(self._add_note_leave_guard):
+            if not self._add_note_leave_guard():
+                return
+        initial_dir = os.path.dirname(getattr(self, "active_notes_file", None) or DATA_FILE) or CONFIG_DIR
+        chosen = filedialog.askopenfilename(
+            parent=self,
+            title="Open YAML Note File",
+            initialdir=initial_dir,
+            filetypes=[("YAML Files", "*.yaml *.yml"), ("All Files", "*.*")],
+        )
+        if not chosen:
+            return
+        ok, msg = self.open_note_file(chosen)
+        self._refresh_header_status()
+        if ok:
+            messagebox.showinfo("Note File Opened", msg, parent=self)
+            if return_to_prefs:
+                self.show_prefs_page()
+            else:
+                self.show_recent_page()
+        else:
+            messagebox.showerror("Open Failed", msg, parent=self)
+
+    def _ui_merge_note_files(self, return_to_prefs=False):
+        if callable(self._add_note_leave_guard):
+            if not self._add_note_leave_guard():
+                return
+        initial_dir = os.path.dirname(getattr(self, "active_notes_file", None) or DATA_FILE) or CONFIG_DIR
+        incoming = filedialog.askopenfilename(
+            parent=self,
+            title="Select YAML Note File to Merge",
+            initialdir=initial_dir,
+            filetypes=[("YAML Files", "*.yaml *.yml"), ("All Files", "*.*")],
+        )
+        if not incoming:
+            return
+        topic_input = simpledialog.askstring(
+            "Merged File Topic",
+            "Enter a topic slug for the new merged file (4 chars, default: genl):",
+            initialvalue="genl",
+            parent=self,
+        )
+        if topic_input is None:
+            return
+        topic4 = normalize_topic4(topic_input)
+        ok, msg, _ = self.merge_note_files(incoming, topic_slug=topic4, output_dir=CONFIG_DIR)
+        self._refresh_header_status()
+        if ok:
+            messagebox.showinfo("Merge Complete", msg, parent=self)
+            if return_to_prefs:
+                self.show_prefs_page()
+            else:
+                self.show_recent_page()
+        else:
+            messagebox.showerror("Merge Failed", msg, parent=self)
+
+    def _is_n3_id_format(self, note_id):
+        return bool(re.match(r"^n3-\d{7}-[a-z0-9]{3}-[a-z]{2}-[a-z0-9-]{5}$", str(note_id or "").strip()))
+
+    def _migrate_note_ids_if_needed(self):
+        changed = False
+        seen_ids = set()
+        group_seq = {}
+
+        for note in self.notes_data:
+            if not isinstance(note, dict):
+                continue
+            orig_tags = list(note.get("tags", []))
+            code5, _, _ = TagHelper.resolve_tag5(orig_tags, parent=self, interactive=False)
+            updated_tags = list(orig_tags)
+
+            cur_id = str(note.get("id") or "").strip()
+            if self._is_n3_id_format(cur_id) and cur_id not in seen_ids:
+                seen_ids.add(cur_id)
+                continue
+
+            yyyyddd = _to_ordinal_yyyyddd(
+                date_str=note.get("date"),
+                created_at_str=note.get("created_at"),
+            )
+            tag5 = code5
+            group_key = (yyyyddd, tag5)
+            seq_idx = group_seq.get(group_key, 0)
+            new_id = generate_note_id(
+                content=note.get("content", ""),
+                date_str=note.get("date"),
+                tags=updated_tags,
+                created_at_str=note.get("created_at"),
+                existing_ids=seen_ids,
+                seq_index=seq_idx,
+                parent=self,
+                interactive=False,
+            )
+            group_seq[group_key] = seq_idx + 1
+            note["id"] = new_id
+            seen_ids.add(new_id)
+            changed = True
+
+        if changed:
+            self.save_data()
+
     def load_data(self):
-        if os.path.exists(DATA_FILE):
+        target_path = getattr(self, "active_notes_file", None) or DATA_FILE
+        if os.path.exists(target_path):
             try:
-                with open(DATA_FILE, "r", encoding="utf-8") as f:
-                    self.notes_data = yaml.safe_load(f) or []
+                with open(target_path, "r", encoding="utf-8") as f:
+                    loaded = yaml.safe_load(f) or []
+                    if isinstance(loaded, list):
+                        self.notes_data = loaded
+                    elif isinstance(loaded, dict) and isinstance(loaded.get("notes"), list):
+                        self.notes_data = loaded["notes"]
+                    else:
+                        self.notes_data = []
             except Exception:
                 self.notes_data = []
         else:
@@ -515,10 +1003,95 @@ class NotriageApp(tk.Tk):
                 if self.private_helper.has_protected_tag(note) and not note.get("content"):
                     note["content"] = LOCKED_CONTENT_PLACEHOLDER
 
+        self._migrate_note_ids_if_needed()
+
     def save_data(self):
+        target_path = getattr(self, "active_notes_file", None) or DATA_FILE
+        os.makedirs(os.path.dirname(target_path) or CONFIG_DIR, exist_ok=True)
         to_write = self.private_helper.prepare_for_disk_write(self.notes_data, parent=self)
-        with open(DATA_FILE, "w", encoding="utf-8") as f:
-            yaml.dump(to_write, f, default_flow_style=False, allow_unicode=True)
+        with open(target_path, "w", encoding="utf-8") as f:
+            _dump_notes_yaml(to_write, f)
+
+    def open_note_file(self, file_path, topic_slug="genl"):
+        """Opens any valid YAML note file and sets it as the active note file."""
+        if not file_path or not os.path.exists(file_path):
+            return False, "Selected YAML note file does not exist."
+        try:
+            with open(file_path, "r", encoding="utf-8") as f:
+                loaded = yaml.safe_load(f)
+        except Exception as exc:
+            return False, f"Could not parse YAML file: {exc}"
+
+        if isinstance(loaded, list):
+            notes_list = loaded
+        elif isinstance(loaded, dict) and isinstance(loaded.get("notes"), list):
+            notes_list = loaded["notes"]
+        elif loaded is None:
+            notes_list = []
+        else:
+            return False, "File is not a valid Notriage YAML note list."
+
+        self.active_notes_file = file_path
+        self.notes_data = notes_list
+        for note in self.notes_data:
+            if isinstance(note, dict) and self.private_helper.has_protected_tag(note) and not note.get("content"):
+                note["content"] = LOCKED_CONTENT_PLACEHOLDER
+
+        suggested_name = build_n3_note_filename(directory=os.path.dirname(file_path), topic_slug=topic_slug)
+        naming_note = ""
+        if not is_standard_n3_filename(file_path):
+            naming_note = f" (Tip: preferred format is {suggested_name})"
+        return True, f"Opened {os.path.basename(file_path)} ({len(self.notes_data)} notes){naming_note}."
+
+    def create_new_n3_note_file(self, topic_slug="genl", directory=None):
+        """Creates a new empty n3-YYYYdddxx-<host7>-<topic4>.yaml file and switches to it."""
+        target_dir = directory or CONFIG_DIR
+        os.makedirs(target_dir, exist_ok=True)
+        filename = build_n3_note_filename(
+            dt_obj=datetime.date.today(),
+            directory=target_dir,
+            topic_slug=topic_slug,
+        )
+        new_path = os.path.join(target_dir, filename)
+        self.active_notes_file = new_path
+        self.notes_data = []
+        self.save_data()
+        return new_path
+
+    def merge_note_files(self, incoming_file_path, topic_slug="genl", output_dir=None):
+        """
+        Safely merges incoming_file_path with the active note file into a new dated
+        n3-YYYYdddxx-<host7>-<topic4>.yaml file inside output_dir (default ~/.config/notriage),
+        after creating timestamped backups. Never overwrites source files in place.
+        """
+        if not incoming_file_path or not os.path.exists(incoming_file_path):
+            return False, "Incoming YAML note file does not exist.", None
+
+        active_path = getattr(self, "active_notes_file", None) or DATA_FILE
+        dest_dir = output_dir or CONFIG_DIR
+        os.makedirs(dest_dir, exist_ok=True)
+
+        create_timestamped_backup(active_path)
+        create_timestamped_backup(incoming_file_path)
+
+        existing_notes, _ = _read_notes_and_meta(active_path)
+        incoming_notes, _ = _read_notes_and_meta(incoming_file_path)
+
+        merged_notes = merge_note_lists(existing_notes, incoming_notes)
+        merged_filename = build_n3_note_filename(
+            dt_obj=datetime.date.today(),
+            directory=dest_dir,
+            topic_slug=topic_slug,
+        )
+        merged_path = os.path.join(dest_dir, merged_filename)
+
+        to_write = self.private_helper.prepare_for_disk_write(merged_notes, parent=self)
+        with open(merged_path, "w", encoding="utf-8") as f:
+            _dump_notes_yaml(to_write, f)
+
+        self.active_notes_file = merged_path
+        self.notes_data = merged_notes
+        return True, f"Merged {len(merged_notes)} notes into {merged_filename} (backups created).", merged_path
 
     def _get_exportable_notes(self, notes_list):
         """Prompts to unlock any 'private' or 'hush' notes before exporting them in plain text."""
@@ -565,8 +1138,8 @@ class NotriageApp(tk.Tk):
         run_label.pack(anchor=tk.E)
 
         notes_count = len(self.notes_data) if hasattr(self, "notes_data") else 0
-        notes_loaded_label = ttk.Label(right_stack, text=f"Notes loaded: {notes_count}", font=("Helvetica", 9, "italic"), foreground="#555555")
-        notes_loaded_label.pack(anchor=tk.E)
+        self.notes_loaded_label = ttk.Label(right_stack, text=f"Notes loaded: {notes_count}", font=("Helvetica", 9, "italic"), foreground="#555555")
+        self.notes_loaded_label.pack(anchor=tk.E)
 
         ttk.Separator(self, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=2)
 
@@ -576,8 +1149,21 @@ class NotriageApp(tk.Tk):
         nav_frame = ttk.Frame(main_container, padding=8)
         nav_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
 
-        self.content_frame = ttk.Frame(main_container, padding=5)
-        self.content_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        right_pane = ttk.Frame(main_container)
+        right_pane.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+
+        file_bar = ttk.Frame(right_pane, padding=(0, 0, 0, 6))
+        file_bar.pack(side=tk.TOP, fill=tk.X)
+
+        ttk.Button(file_bar, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=False)).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(file_bar, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=False)).pack(side=tk.LEFT, padx=(0, 10))
+
+        active_basename = os.path.basename(getattr(self, "active_notes_file", None) or DATA_FILE)
+        self.active_file_bar_label = ttk.Label(file_bar, text=f"File: {active_basename}", font=("Helvetica", 9, "italic"), foreground="#555555")
+        self.active_file_bar_label.pack(side=tk.LEFT)
+
+        self.content_frame = ttk.Frame(right_pane, padding=5)
+        self.content_frame.pack(fill=tk.BOTH, expand=True)
 
         menu_items = [
             ("[1] Recent notes", self.show_recent_page),
@@ -655,6 +1241,7 @@ class NotriageApp(tk.Tk):
             self.load_data()
             self.notes_data = [n for n in self.notes_data if n.get("id") != note_id]
             self.save_data()
+            self._refresh_header_status()
             messagebox.showinfo("Deleted", f"Note {note_id} has been deleted.")
             if refresh_callback:
                 refresh_callback()
@@ -669,6 +1256,7 @@ class NotriageApp(tk.Tk):
                 self.notes_data[idx] = updated_note
                 break
         self.save_data()
+        self._refresh_header_status()
         if refresh_callback:
             refresh_callback()
         else:
@@ -738,6 +1326,149 @@ class NotriageApp(tk.Tk):
 
         attach_context_menu(txt)
 
+    def _confirm_tag_navigation_if_editing(self):
+        """Prompts when leaving an active Add-Note guard via a tag click; 'OK' is default."""
+        if not callable(self._add_note_leave_guard):
+            return True
+
+        proceed = {"ok": False}
+        dlg = tk.Toplevel(self)
+        dlg.title("Unsaved Edit")
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+
+        frame = ttk.Frame(dlg, padding=16)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        msg = "Suggestion: Save or cancel the current edit before clicking through to a tag. You'll lose data if you proceed."
+        ttk.Label(frame, text=msg, wraplength=380, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 14))
+
+        btn_row = ttk.Frame(frame)
+        btn_row.pack(fill=tk.X)
+
+        def choose_ok(event=None):
+            proceed["ok"] = False
+            dlg.destroy()
+
+        def choose_proceed():
+            proceed["ok"] = True
+            dlg.destroy()
+
+        ttk.Button(btn_row, text="Understood; proceed anyway", command=choose_proceed).pack(side=tk.RIGHT, padx=(8, 0))
+        ok_btn = ttk.Button(btn_row, text="OK", command=choose_ok)
+        ok_btn.pack(side=tk.RIGHT)
+        ok_btn.focus_set()
+
+        dlg.bind("<Return>", choose_ok)
+        dlg.bind("<Escape>", choose_ok)
+        dlg.protocol("WM_DELETE_WINDOW", choose_ok)
+
+        dlg.update_idletasks()
+        px = self.winfo_rootx() + max(20, (self.winfo_width() - dlg.winfo_reqwidth()) // 2)
+        py = self.winfo_rooty() + max(20, (self.winfo_height() - dlg.winfo_reqheight()) // 2)
+        dlg.geometry(f"+{px}+{py}")
+        self.wait_window(dlg)
+        return proceed["ok"]
+
+    def _handle_note_tag_click(self, tag_name):
+        """Handles clicking a tag link on a note card while respecting active edit guards."""
+        if not self._confirm_tag_navigation_if_editing():
+            return
+        self._add_note_leave_guard = None
+        self._current_add_content_text = None
+        self.filter_notes_by_tag(tag_name)
+
+    def _render_clickable_note_tags(self, parent_card, note):
+        """Renders note tags as wrapping, link-style clickable labels without Primary Tag."""
+        meta_row = tk.Frame(parent_card, bg="#ffffff")
+        meta_row.pack(fill=tk.X, pady=(0, 6))
+
+        prefix_lbl = tk.Label(
+            meta_row,
+            text="Tags:",
+            bg="#ffffff",
+            fg="#555555",
+            font=("Helvetica", 8, "italic"),
+        )
+        prefix_lbl.pack(side=tk.LEFT, anchor=tk.N)
+
+        tags_wrap_frame = tk.Frame(meta_row, bg="#ffffff")
+        tags_wrap_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+
+        tags_list = [t for t in note.get("tags", []) if not TagHelper.is_padded_id_token(t)]
+        tag_widgets = []
+
+        normal_font = ("Helvetica", 8, "underline")
+        hover_font = ("Helvetica", 8, "bold", "underline")
+        normal_fg = "#1a5fb4"
+        hover_fg = "#0b3d91"
+
+        for tag_text in tags_list:
+            lbl = tk.Label(
+                tags_wrap_frame,
+                text=str(tag_text),
+                bg="#ffffff",
+                fg=normal_fg,
+                font=normal_font,
+                cursor="hand2",
+                padx=2,
+                pady=0,
+            )
+
+            def on_enter(event, w=lbl):
+                w.config(fg=hover_fg, font=hover_font)
+
+            def on_leave(event, w=lbl):
+                w.config(fg=normal_fg, font=normal_font)
+
+            def on_click(event, t=str(tag_text)):
+                self._handle_note_tag_click(t)
+
+            lbl.bind("<Enter>", on_enter)
+            lbl.bind("<Leave>", on_leave)
+            lbl.bind("<Button-1>", on_click)
+            tag_widgets.append(lbl)
+
+        layout_state = {"last_width": -1}
+
+        def layout_tags(event=None):
+            if not tags_wrap_frame.winfo_exists():
+                return
+            avail_width = tags_wrap_frame.winfo_width()
+            if avail_width <= 1:
+                avail_width = parent_card.winfo_width() - 80
+            if avail_width <= 20:
+                return
+            if abs(avail_width - layout_state["last_width"]) < 6 and layout_state["last_width"] > 0:
+                return
+            layout_state["last_width"] = avail_width
+
+            tags_wrap_frame.update_idletasks()
+            gap_x = 6
+            gap_y = 2
+            cur_x = 0
+            cur_y = 0
+            row_h = 0
+
+            for w in tag_widgets:
+                w_req = w.winfo_reqwidth()
+                h_req = w.winfo_reqheight()
+                if cur_x > 0 and (cur_x + w_req) > avail_width:
+                    cur_x = 0
+                    cur_y += row_h + gap_y
+                    row_h = 0
+                w.place(x=cur_x, y=cur_y)
+                cur_x += w_req + gap_x
+                if h_req > row_h:
+                    row_h = h_req
+
+            total_h = max(row_h + cur_y + gap_y, 16)
+            tags_wrap_frame.config(height=total_h)
+
+        tags_wrap_frame.bind("<Configure>", layout_tags)
+        tags_wrap_frame.after_idle(layout_tags)
+
     def render_note_card(self, parent_frame, note, refresh_callback=None):
         card = ttk.Frame(parent_frame, style="Card.TFrame", padding=12)
         card.pack(fill=tk.X, pady=6, padx=4)
@@ -746,8 +1477,7 @@ class NotriageApp(tk.Tk):
         header_str = f"[{note['date']}]  {note.get('title', '(No title provided)')}"
         ttk.Label(card, text=header_str, style="CardHeader.TLabel").pack(anchor=tk.W, pady=(0, 2))
 
-        meta_str = f"ID: {note['id']}  |  Primary Tag: {note['primary_tag']}  |  Tags: {', '.join(note.get('tags', []))}"
-        ttk.Label(card, text=meta_str, style="CardMeta.TLabel").pack(anchor=tk.W, pady=(0, 6))
+        self._render_clickable_note_tags(card, note)
 
         if is_protected and not self.private_helper.is_unlocked():
             raw_body = LOCKED_CONTENT_PLACEHOLDER
@@ -781,7 +1511,7 @@ class NotriageApp(tk.Tk):
         card.bind("<Configure>", lambda e: body_label.config(wraplength=max(100, e.width - 24)))
 
         btn_frame = ttk.Frame(card, style="Card.TFrame")
-        btn_frame.pack(anchor=tk.W, fill=tk.X, padx=4, pady=(6, 10))
+        btn_frame.pack(anchor=tk.W, fill=tk.X, padx=4, pady=(6, 4))
 
         tk.Button(btn_frame, text="Pop out", font=("Helvetica", 9), padx=8, pady=2, command=lambda: self.open_full_viewer(note, refresh_callback)).pack(side=tk.LEFT, padx=(0, 5))
 
@@ -809,6 +1539,8 @@ class NotriageApp(tk.Tk):
 
         tk.Button(btn_frame, text="Delete", font=("Helvetica", 9), padx=8, pady=2, command=lambda: self.delete_note(note["id"], refresh_callback)).pack(side=tk.LEFT)
         tk.Button(btn_frame, text="Edit", font=("Helvetica", 9), padx=8, pady=2, command=lambda: (RecentHelper.record_viewed(self, note), EditHelper.open_editor(self, note, lambda updated: self.update_note_in_db(updated, refresh_callback), private_helper=self.private_helper))).pack(side=tk.LEFT, padx=(5, 0))
+
+        ttk.Label(card, text=f"ID: {note['id']}", style="CardMeta.TLabel").pack(anchor=tk.W, padx=4, pady=(4, 6))
 
     def show_search_page(self):
         SearchHelper.show_search_page(self)
@@ -988,26 +1720,44 @@ class NotriageApp(tk.Tk):
                 ):
                     return False
 
-            if draft_note_id["id"] is None:
-                draft_note_id["id"] = f"nt-{int(time.time())}"
+            code5, _, canceled = TagHelper.resolve_tag5(
+                tags_list, parent=self, interactive=not is_autosave
+            )
+            if canceled:
+                return False
+            _ = code5
 
-            existing_idx = next(
-                (i for i, n in enumerate(self.notes_data) if isinstance(n, dict) and n.get("id") == draft_note_id["id"]),
-                None,
+            existing_idx = (
+                next(
+                    (i for i, n in enumerate(self.notes_data) if isinstance(n, dict) and n.get("id") == draft_note_id["id"]),
+                    None,
+                )
+                if draft_note_id["id"] is not None
+                else None
             )
             created_ts = (
                 self.notes_data[existing_idx].get("created_at")
                 if existing_idx is not None and self.notes_data[existing_idx].get("created_at")
-                else datetime.datetime.now().isoformat()
+                else _format_ordinal_unix_stamp(datetime.datetime.now().isoformat())
             )
+            if draft_note_id["id"] is None:
+                draft_note_id["id"] = generate_note_id(
+                    content=content_val,
+                    date_str=date_val,
+                    tags=tags_list,
+                    created_at_str=created_ts,
+                    existing_ids={n.get("id") for n in self.notes_data if isinstance(n, dict)},
+                    parent=self,
+                    interactive=False,
+                )
+
             note_record = {
-                "id": draft_note_id["id"],
-                "date": date_val,
-                "primary_tag": tags_list[0],
-                "tags": tags_list,
                 "title": title_val,
-                "content": content_val,
+                "date": date_val,
                 "created_at": created_ts,
+                "tags": tags_list,
+                "content": content_val,
+                "id": draft_note_id["id"],
             }
             if self.private_helper.has_protected_tag(tags_list):
                 note_record["_plain_content"] = content_val
@@ -1018,6 +1768,7 @@ class NotriageApp(tk.Tk):
                 self.notes_data.insert(0, note_record)
 
             self.save_data()
+            self._refresh_header_status()
             has_unsaved_changes["modified"] = False
 
             saved_msg = format_saved_message(title_val)
@@ -1155,6 +1906,7 @@ class NotriageApp(tk.Tk):
             file_path = filedialog.askopenfilename(title="Select Note Source File", filetypes=[("Text Files", "*.txt"), ("Markdown Files", "*.md"), ("All Files", "*.*")])
             if file_path:
                 count, msg = ingest_file(file_path, app_instance=self)
+                self._refresh_header_status()
                 status_lbl.config(text=msg)
                 if count > 0:
                     messagebox.showinfo("Ingestion Complete", msg)
@@ -1170,7 +1922,8 @@ class NotriageApp(tk.Tk):
         tag_counts = {}
         for note in self.notes_data:
             for tag in note.get("tags", []):
-                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+                if not TagHelper.is_padded_id_token(tag):
+                    tag_counts[tag] = tag_counts.get(tag, 0) + 1
 
         if not tag_counts:
             ttk.Label(self.content_frame, text="No tags found in storage.").pack(anchor=tk.W)
@@ -1289,7 +2042,7 @@ class NotriageApp(tk.Tk):
     def filter_notes_by_tag(self, target_tag):
         self.clear_content()
         ttk.Label(self.content_frame, text=f"Notes Tagged: '{target_tag}'", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
-        matching_notes = [n for n in self.notes_data if target_tag in n.get("tags", [])]
+        matching_notes = [] if TagHelper.is_padded_id_token(target_tag) else [n for n in self.notes_data if target_tag in n.get("tags", [])]
         if not matching_notes:
             ttk.Label(self.content_frame, text="No notes found with this tag.").pack(anchor=tk.W)
             return
@@ -1351,6 +2104,14 @@ class NotriageApp(tk.Tk):
         expand_entry.insert(0, str(settings.get("inline_expand_lines", 25)))
         expand_entry.pack(side=tk.LEFT)
 
+        install_frame = ttk.Frame(self.content_frame)
+        install_frame.pack(anchor=tk.W, pady=5)
+        ttk.Label(install_frame, text="Persistent 3-char ID (xxx):").pack(side=tk.LEFT, padx=(0, 5))
+
+        install_entry = ttk.Entry(install_frame, width=8)
+        install_entry.insert(0, get_or_create_install_id())
+        install_entry.pack(side=tk.LEFT)
+
         ttk.Separator(self.content_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
         ttk.Label(self.content_frame, text="Private / Hush Notes", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
@@ -1397,6 +2158,10 @@ class NotriageApp(tk.Tk):
             except ValueError:
                 new_expand_lines = 25
 
+            new_xxx = set_install_id(install_entry.get())
+            install_entry.delete(0, tk.END)
+            install_entry.insert(0, new_xxx)
+
             self.private_helper.set_hints(hints_text.get("1.0", tk.END).splitlines())
 
             updated_settings = {
@@ -1408,7 +2173,13 @@ class NotriageApp(tk.Tk):
             messagebox.showinfo("Preferences Saved", "Your accessibility preferences have been saved successfully.")
 
         ttk.Button(self.content_frame, text="Save Preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
-        ttk.Label(self.content_frame, text=f"Storage File Path:\n{DATA_FILE}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=10)
+        active_path_display = getattr(self, "active_notes_file", None) or DATA_FILE
+        ttk.Label(self.content_frame, text=f"Active Storage File Path:\n{active_path_display}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=(10, 6))
+
+        file_ops_row = ttk.Frame(self.content_frame)
+        file_ops_row.pack(anchor=tk.W, pady=(0, 10))
+        ttk.Button(file_ops_row, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=True)).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(file_ops_row, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=True)).pack(side=tk.LEFT)
 
     def quit_app(self):
         if messagebox.askokcancel("Quit Notriage", "Are you sure you want to exit Notriage?"):
