@@ -73,15 +73,9 @@ class RecentHelper:
 
         state = {"mode": initial_mode, "limit": 10}
 
-        title_labels = {
-            "added": "Recent Notes — Recently Added",
-            "edited": "Recent Notes — Recently Edited",
-            "viewed": "Recent Notes — Recently Viewed",
-        }
-
         header_label = ttk.Label(
             app_instance.content_frame,
-            text=title_labels.get(state["mode"], "Recent Notes"),
+            text="Recent Notes",
             font=("Helvetica", 12, "bold"),
         )
         header_label.pack(anchor=tk.W, pady=(0, 6))
@@ -105,7 +99,6 @@ class RecentHelper:
 
         def switch_mode(new_mode):
             state["mode"] = new_mode
-            header_label.config(text=title_labels.get(new_mode, "Recent Notes"))
             update_mode_button_styles()
             refresh_list()
 

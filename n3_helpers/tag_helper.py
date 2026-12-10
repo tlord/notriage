@@ -7,10 +7,11 @@ import yaml
 
 CONFIG_DIR = os.path.expanduser("~/.config/notriage")
 TAG_ABBREVS_FILE = os.path.join(CONFIG_DIR, "tag_abbrevs.yaml")
+AUTO_TAGS_FILE = os.path.join(CONFIG_DIR, "auto_tags.yaml")
 
 
 class TagHelper:
-    """Manages 5-character tag abbreviation mappings, left-padding, and tag resolution."""
+    """Manages 5-character tag abbreviation mappings, left-padding, tag resolution, and auto-tag rules."""
 
     DEFAULT_ABBREVS = {
         "california": "usaca",
@@ -21,6 +22,16 @@ class TagHelper:
         "usa": "--usa",
         "food": "-food",
         "zg": "---zg",
+    }
+
+    DEFAULT_AUTO_TAGS = {
+        "learning": "edu",
+        "education": "edu",
+        "croatia": "euhr",
+        "switzerland": "euch",
+        "bizideas": "biz",
+        "maryland": "usamd",
+        "usamd": "usa",
     }
 
     @staticmethod
@@ -76,6 +87,121 @@ class TagHelper:
                 normalized[key_norm] = TagHelper.normalize_code5(v)
         with open(TAG_ABBREVS_FILE, "w", encoding="utf-8") as f:
             yaml.dump(normalized, f, default_flow_style=False, allow_unicode=True)
+
+    @classmethod
+    def load_auto_tags(cls):
+        """Loads source_tag -> target_tag auto-tag rules from ~/.config/notriage/auto_tags.yaml."""
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        if not os.path.exists(AUTO_TAGS_FILE):
+            starter = dict(cls.DEFAULT_AUTO_TAGS)
+            cls.save_auto_tags(starter)
+            return starter
+
+        try:
+            with open(AUTO_TAGS_FILE, "r", encoding="utf-8") as f:
+                loaded = yaml.safe_load(f)
+        except Exception:
+            return dict(cls.DEFAULT_AUTO_TAGS)
+
+        if not isinstance(loaded, dict):
+            return dict(cls.DEFAULT_AUTO_TAGS)
+
+        cleaned_map = {}
+        for k, v in loaded.items():
+            src_norm = str(k or "").strip().lower()
+            tgt_norm = str(v or "").strip().lower()
+            if src_norm and tgt_norm:
+                cleaned_map[src_norm] = tgt_norm
+        return cleaned_map
+
+    @staticmethod
+    def save_auto_tags(auto_tags_dict):
+        """Saves normalized source_tag -> target_tag rules to ~/.config/notriage/auto_tags.yaml."""
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        normalized = {}
+        for k, v in (auto_tags_dict or {}).items():
+            src_norm = str(k or "").strip().lower()
+            tgt_norm = str(v or "").strip().lower()
+            if src_norm and tgt_norm:
+                normalized[src_norm] = tgt_norm
+        with open(AUTO_TAGS_FILE, "w", encoding="utf-8") as f:
+            yaml.dump(normalized, f, default_flow_style=False, allow_unicode=True)
+
+    @staticmethod
+    def format_auto_tag_rules_text(auto_tags_dict):
+        """Formats a source -> target dictionary into one 'source -> target' rule per line."""
+        lines = []
+        for src, tgt in (auto_tags_dict or {}).items():
+            src_clean = str(src or "").strip().lower()
+            tgt_clean = str(tgt or "").strip().lower()
+            if src_clean and tgt_clean:
+                lines.append(f"{src_clean} -> {tgt_clean}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def parse_auto_tag_rules_text(raw_text):
+        """
+        Parses multi-line text containing 'source -> target' rules (also tolerating '=' or whitespace).
+        Returns (rules_dict, invalid_lines_list).
+        """
+        rules = {}
+        invalid_lines = []
+        for line_num, raw_line in enumerate(str(raw_text or "").splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+
+            src_raw = None
+            tgt_raw = None
+
+            if "->" in stripped:
+                parts = stripped.split("->", 1)
+                src_raw, tgt_raw = parts[0].strip(), parts[1].strip()
+            elif "=" in stripped:
+                parts = stripped.split("=", 1)
+                src_raw, tgt_raw = parts[0].strip(), parts[1].strip()
+            else:
+                parts = stripped.split()
+                if len(parts) == 2:
+                    src_raw, tgt_raw = parts[0].strip(), parts[1].strip()
+
+            src_norm = str(src_raw or "").strip().lower()
+            tgt_norm = str(tgt_raw or "").strip().lower()
+            if not src_norm or not tgt_norm:
+                invalid_lines.append((line_num, stripped))
+                continue
+
+            rules[src_norm] = tgt_norm
+
+        return rules, invalid_lines
+
+    @classmethod
+    def expand_auto_tags(cls, tags_list, rules_dict=None):
+        """
+        Returns a deduplicated list of tags with auto-tag chains walked to completion.
+        Guards against circular chains using a visited set.
+        """
+        rules = rules_dict if isinstance(rules_dict, dict) else cls.load_auto_tags()
+        result = []
+        seen = set()
+
+        def walk(tag_token, active_path):
+            clean = str(tag_token or "").strip().lower()
+            if not clean:
+                return
+            if clean not in seen:
+                seen.add(clean)
+                result.append(clean)
+            if clean in active_path:
+                return
+            next_target = str(rules.get(clean) or "").strip().lower()
+            if next_target:
+                walk(next_target, active_path | {clean})
+
+        for raw_tag in (tags_list or []):
+            walk(raw_tag, set())
+
+        return result
 
     @staticmethod
     def pick_primary_non_sort_tag(tags):

@@ -1,0 +1,145 @@
+palette:
+    - slot: 1
+    color: "Red"
+    hex: "#E63946"
+    category: "Urgent"
+    description: "Time-sensitive items, immediate priorities, and active blockers."
+    use_case: "You might use this to flag a reminder to renew your passport before next Friday's flight."
+    tags_flagged: ["urgent", "important", "top-of-mind", "action-required"]
+
+    - slot: 2
+    color: "Amber"
+    hex: "#F59E0B"
+    category: "Food & Dining"
+    description: "Recipes, restaurants, cooking notes, and kitchen gear."
+    use_case: "You might use this to keep your Great Aunt Margie's famous 'Regular Brownies' recipe."
+    tags_flagged: ["food", "cooking", "kitchen", "restaurants", "recipes"]
+
+    - slot: 3
+    color: "Gold"
+    hex: "#EAB308"
+    category: "Ideas & Journaling"
+    description: "Personal reflections, creative sparks, shower thoughts, and dreams."
+    use_case: "You might use this to jot down a half-baked sci-fi plot or a recurring dream before it fades."
+    tags_flagged: ["ideas", "thoughts", "journal", "jrnl", "dream"]
+
+    - slot: 4
+    color: "Brown"
+    hex: "#8D5B4C"
+    category: "Civic & Legal"
+    description: "Government paperwork, taxes, legal notes, and official bureaucracy."
+    use_case: "You might use this to track the confirmation number from your annual property tax protest."
+    tags_flagged: ["government", "taxes", "law", "bureaucracy", "tax-receipts"]
+
+    - slot: 5
+    color: "Green"
+    hex: "#10B981"
+    category: "Money & Commerce"
+    description: "Budgets, banking, receipts, and buying or selling gear."
+    use_case: "You might use this to draft your Craigslist listing—and price drop schedule—for a used lawnmower."
+    tags_flagged: ["money", "finance", "forsale", "sold", "cl", "fbm", "receipts"]
+
+    - slot: 6
+    color: "Chartreuse"
+    hex: "#84CC16"
+    category: "Science"
+    description: "Hard sciences, mathematics, physical geography, and technical reference."
+    use_case: "You might use this to save a quick formula for calculating compound gear ratios or atmospheric pressure."
+    tags_flagged: ["edu", "science", "math", "geography"]
+
+    - slot: 7
+    color: "Yellow"
+    hex: "#FDE047"
+    category: "Humanities"
+    description: "Broad history, literature, philosophy, and world languages."
+    use_case: "You might use this to keep a cheat sheet of tricky Croatian verb conjugations or quotes from an essay."
+    tags_flagged: ["history", "literature", "language", "lang"]
+
+    - slot: 8
+    color: "Aqua"
+    hex: "#06B6D4"
+    category: "Self-Improvement"
+    description: "Physical health, nutrition, fitness, mental habits, and personal advice."
+    use_case: "You might use this for a physical therapist's shoulder routine or notes on better study habits."
+    tags_flagged: ["health", "nutrition", "fitness", "advice", "habits"]
+
+    - slot: 9
+    color: "Sky"
+    hex: "#38BDF8"
+    category: "Places & Travel"
+    description: "Destinations, trip itineraries, geography shorthands, and packing lists."
+    use_case: "You might use this for a master carry-on packing list or notes on hidden cafes in Lisbon."
+    tags_flagged: ["usa*", "eu*", "lisbon", "chile", "japan", "texas", "travel", "packing"]
+
+    - slot: 10
+    color: "Indigo"
+    hex: "#4F46E5"
+    category: "Tech & Software"
+    description: "Programming, scripts, apps, UI/UX design, and software troubleshooting."
+    use_case: "You might use this to log that obscure terminal command that finally fixed your Linux audio driver."
+    tags_flagged: ["software", "tech", "programming", "scripts", "ux", "ui", "apps", "devbug"]
+
+    - slot: 11
+    color: "Magenta"
+    hex: "#D946EF"
+    category: "Material Culture"
+    description: "Physical objects, audio gear, tools, toys, collectibles, and wishlists."
+    use_case: "You might use this to compare vintage stereo receivers or keep a running wishlist of specialty hand tools."
+    tags_flagged: ["audiogear", "tools", "toys", "wishlists", "gear"]
+
+    - slot: 12
+    color: "Rosa"
+    hex: "#F43F5E"
+    category: "Family & Friends"
+    description: "Close circle milestones, birthdays, anniversaries, and gift ideas."
+    use_case: "You might use this to keep a year-round list of subtle gift hints your partner drops in conversation."
+    tags_flagged: ["family", "friends", "birthdays", "anniversaries", "gifts"]
+
+    - slot: 13
+    color: "Puce"
+    hex: "#881337"
+    category: "Genealogy & Archives"
+    description: "Family lineage, ancestry research, oral histories, and primary documents."
+    use_case: "You might use this to transcribe the handwritten names and dates from the back of a 1920s wedding photo."
+    tags_flagged: ["genealogy", "ancestry", "lineage", "archives"]
+
+    - slot: 14
+    color: "Violet"
+    hex: "#8B5CF6"
+    category: "Culture & Entertainment"
+    description: "Books, movies, podcasts, music, and pop culture commentary."
+    use_case: "You might use this to track podcast episodes recommended by friends or your thoughts on a novel you just finished."
+    tags_flagged: ["media", "books", "podcasts", "movies", "music"]
+
+    - slot: 15
+    color: "Slate"
+    hex: "#64748B"
+    category: "Practical Info"
+    description: "Active projects, checklists, household maintenance, and raw lookup data."
+    use_case: "You might use this to store your furnace filter dimensions, paint color codes, or a weekend deck-repair checklist."
+    tags_flagged: ["todo", "projects", "checklists", "household", "serials"]
+
+    - slot: 16
+    color: "Teal"
+    hex: "#14B8A6"
+    category: "Catch-All"
+    description: "Unclassified notes, oddities, humor, and miscellaneous search clues."
+    use_case: "You might use this for a weird conference giveaway ('swag') or a joke you don't want to file anywhere else."
+    fallback: true
+    tags_flagged: ["misc", "rando", "random", "funny", "offbeat", "swag"]
+
+    - slot: 17
+    color: "White"
+    hex: "#F8FAFC"
+    category: "Reserved"
+    description: "Unassigned expansion slot for future customization."
+    use_case: "Available if you want to carve out a dedicated flag—like separating 'Work' from personal projects."
+    tags_flagged: []
+
+    - slot: 18
+    color: "Black"
+    hex: "#1E293B"
+    category: "Reserved"
+    description: "Unassigned expansion slot for future customization."
+    use_case: "Available if you want a dedicated flag for archived, cold, or sensitive reference notes."
+    tags_flagged: []

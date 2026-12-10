@@ -1,8 +1,14 @@
+# name=edit_helper.py
 import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 import datetime
 import yaml
+
+from tag_helper import TagHelper
+from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
+
+AUTOSAVE_INTERVAL_MS = 45000
 
 
 def attach_context_menu(widget):
@@ -60,7 +66,7 @@ class EditHelper:
     def open_editor(parent, note, save_callback, private_helper=None):
         """
         Opens a pop-up window to edit an existing note.
-        Preserves the note's original ID while updating date, tags, title, and content.
+        Regenerates the note's ID only when its category changes; otherwise preserves ID.
         """
         orig_had_protected = private_helper.has_protected_tag(note) if private_helper is not None else False
         initial_content = note.get("content", "")
@@ -75,42 +81,71 @@ class EditHelper:
                 return
             initial_content = revealed
 
+        orig_id = note.get("id", "")
+        orig_category_slug = FlagHelper.normalize_note_category(note.get("category"))
+        selectable_cats = FlagHelper.get_selectable_categories()
+        unset_label = UNSET_CATEGORY_LABEL
+        cat_label_to_slug = {unset_label: DEFAULT_CATEGORY_SLUG}
+        cat_labels = [unset_label]
+        initial_cat_label = unset_label
+
+        for c_item in selectable_cats:
+            lbl = c_item["label"]
+            cat_label_to_slug[lbl] = c_item["slug"]
+            cat_labels.append(lbl)
+            if c_item["slug"] == orig_category_slug:
+                initial_cat_label = lbl
+
+        if orig_category_slug != DEFAULT_CATEGORY_SLUG and initial_cat_label == unset_label:
+            custom_lbl = orig_category_slug
+            cat_label_to_slug[custom_lbl] = orig_category_slug
+            cat_labels.append(custom_lbl)
+            initial_cat_label = custom_lbl
+
         top = tk.Toplevel(parent)
         top.title(f"Edit Note — {note.get('id', '')}")
         top.geometry("650x550")
         top.minsize(550, 450)
 
-        header_frame = ttk.Frame(top, padding=10)
+        header_frame = ttk.Frame(top, padding=(10, 6))
         header_frame.pack(fill=tk.X)
-        ttk.Label(header_frame, text=f"Editing Note ID: {note.get('id', '')}", font=("Helvetica", 10, "bold")).pack(anchor=tk.W)
+        id_header_lbl = ttk.Label(header_frame, text=f"Editing Note ID: {note.get('id', '')}", font=("Helvetica", 10, "bold"))
+        id_header_lbl.pack(anchor=tk.W)
         ttk.Separator(top, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=2)
 
-        form_frame = ttk.Frame(top, padding=15)
+        form_frame = ttk.Frame(top, padding=(14, 10))
         form_frame.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(form_frame, text="Date").grid(row=0, column=0, sticky=tk.W, pady=4)
+        label_pad_x = (0, 10)
+
+        ttk.Label(form_frame, text="Date").grid(row=0, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
         date_entry = ttk.Entry(form_frame)
         date_entry.insert(0, note.get("date", datetime.date.today().strftime("%Y-%m-%d")))
-        date_entry.grid(row=0, column=1, sticky=tk.EW, pady=4)
+        date_entry.grid(row=0, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(form_frame, text="Tags").grid(row=1, column=0, sticky=tk.W, pady=4)
+        ttk.Label(form_frame, text="Tags").grid(row=1, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
         tags_entry = ttk.Entry(form_frame)
         existing_tags = ", ".join(note.get("tags", ["sort"]))
         tags_entry.insert(0, existing_tags)
-        tags_entry.grid(row=1, column=1, sticky=tk.EW, pady=4)
+        tags_entry.grid(row=1, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(form_frame, text="Title").grid(row=2, column=0, sticky=tk.W, pady=4)
+        ttk.Label(form_frame, text="Category").grid(row=2, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
+        category_var = tk.StringVar(value=initial_cat_label)
+        category_combo = ttk.Combobox(form_frame, textvariable=category_var, values=cat_labels, state="readonly")
+        category_combo.grid(row=2, column=1, sticky=tk.EW, pady=3)
+
+        ttk.Label(form_frame, text="Title").grid(row=3, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
         title_entry = ttk.Entry(form_frame)
         raw_title = note.get("title", "")
         if raw_title != "(No title provided)":
             title_entry.insert(0, raw_title)
-        title_entry.grid(row=2, column=1, sticky=tk.EW, pady=4)
+        title_entry.grid(row=3, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(form_frame, text="Note").grid(row=3, column=0, sticky=tk.NW, pady=4)
+        ttk.Label(form_frame, text="Note").grid(row=4, column=0, sticky=tk.NW, padx=label_pad_x, pady=3)
 
-        content_text = tk.Text(form_frame, wrap=tk.WORD, height=12, undo=True)
+        content_text = tk.Text(form_frame, wrap=tk.WORD, height=14, undo=True)
         content_text.insert("1.0", initial_content)
-        content_text.grid(row=3, column=1, sticky=tk.NSEW, pady=4)
+        content_text.grid(row=4, column=1, sticky=tk.NSEW, pady=3)
 
         attach_context_menu(date_entry)
         attach_context_menu(tags_entry)
@@ -118,7 +153,7 @@ class EditHelper:
         attach_context_menu(content_text)
 
         form_frame.columnconfigure(1, weight=1)
-        form_frame.rowconfigure(3, weight=1)
+        form_frame.rowconfigure(4, weight=1)
 
         has_unsaved_changes = {"modified": False}
         autosave_var = tk.BooleanVar(value=True)
@@ -128,7 +163,7 @@ class EditHelper:
         is_closing = {"closing": False}
 
         status_label = ttk.Label(form_frame, text="", font=("Helvetica", 9, "italic"), foreground="#555555")
-        status_label.grid(row=4, column=1, sticky=tk.W, pady=(4, 0))
+        status_label.grid(row=5, column=1, sticky=tk.W, pady=(4, 0))
 
         def format_saved_message(raw_title_str):
             cleaned = (raw_title_str or "").strip()
@@ -163,7 +198,7 @@ class EditHelper:
                     fg="#ffffff",
                     font=("Helvetica", 9),
                     padx=12,
-                    pady=6
+                    pady=6,
                 )
                 lbl.pack()
                 toast.update_idletasks()
@@ -192,12 +227,15 @@ class EditHelper:
 
         date_entry.bind("<Key>", mark_modified)
         tags_entry.bind("<Key>", mark_modified)
+        category_combo.bind("<<ComboboxSelected>>", mark_modified)
         title_entry.bind("<Key>", mark_modified)
         content_text.bind("<Key>", mark_modified)
 
         def perform_save(close_window=True, silent_empty=False, is_autosave=False):
+            nonlocal orig_id, orig_category_slug
             new_date = date_entry.get().strip()
             new_tags_raw = tags_entry.get().strip()
+            new_cat_slug = cat_label_to_slug.get(category_var.get(), DEFAULT_CATEGORY_SLUG)
             new_title = title_entry.get().strip()
             new_content = content_text.get("1.0", tk.END).strip()
 
@@ -206,9 +244,10 @@ class EditHelper:
                     messagebox.showwarning("Validation Error", "Note content cannot be empty.", parent=top)
                 return False
 
-            tags_list = [t.strip().lower() for t in new_tags_raw.replace(",", " ").split() if t.strip()]
-            if not tags_list:
-                tags_list = ["sort"]
+            raw_tags_list = [t.strip().lower() for t in new_tags_raw.replace(",", " ").split() if t.strip()]
+            if not raw_tags_list:
+                raw_tags_list = ["sort"]
+            tags_list = TagHelper.expand_auto_tags(raw_tags_list)
 
             now_has_protected = private_helper.has_protected_tag(tags_list) if private_helper is not None else False
             if private_helper is not None and (orig_had_protected or now_has_protected):
@@ -220,8 +259,34 @@ class EditHelper:
                 ):
                     return False
 
+            prev_id_for_lookup = orig_id
+            category_changed = new_cat_slug != orig_category_slug
+            if category_changed:
+                from notriage import generate_note_id
+                existing_ids = {
+                    n.get("id")
+                    for n in getattr(parent, "notes_data", [])
+                    if isinstance(n, dict) and n.get("id") != orig_id
+                }
+                regenerated_id = generate_note_id(
+                    content=new_content,
+                    date_str=new_date or note.get("date"),
+                    tags=tags_list,
+                    created_at_str=note.get("created_at"),
+                    existing_ids=existing_ids,
+                    parent=parent,
+                    interactive=False,
+                    category=new_cat_slug,
+                )
+                note["id"] = regenerated_id
+                orig_id = regenerated_id
+                orig_category_slug = new_cat_slug
+                id_header_lbl.config(text=f"Editing Note ID: {regenerated_id}")
+                top.title(f"Edit Note — {regenerated_id}")
+
             note["date"] = new_date or "YYYY-MM-DD"
-            note["tags"] = list(dict.fromkeys(tags_list))
+            note["category"] = new_cat_slug
+            note["tags"] = tags_list
             note["primary_tag"] = tags_list[0]
             note["title"] = new_title or "(No title provided)"
             note["content"] = new_content
@@ -231,13 +296,18 @@ class EditHelper:
                 note.pop("_plain_content", None)
                 note.pop("private_payload", None)
 
-            save_callback(note)
+            if is_autosave and not close_window and hasattr(parent, "autosave_note_in_db"):
+                parent.autosave_note_in_db(note, previous_id=prev_id_for_lookup)
+            else:
+                save_callback(note, prev_id_for_lookup)
 
             has_unsaved_changes["modified"] = False
 
             saved_msg = format_saved_message(new_title)
-            status_label.config(text=saved_msg)
-            show_momentary_toast(saved_msg)
+            if status_label.winfo_exists():
+                status_label.config(text=saved_msg)
+            if not is_autosave:
+                show_momentary_toast(saved_msg)
 
             if close_window:
                 cleanup_and_destroy()
@@ -272,7 +342,7 @@ class EditHelper:
             if autosave_var.get() and has_unsaved_changes["modified"]:
                 perform_save(close_window=False, silent_empty=True, is_autosave=True)
             if autosave_var.get() and not is_closing["closing"] and top.winfo_exists():
-                autosave_timer_id["id"] = top.after(15000, autosave_tick)
+                autosave_timer_id["id"] = top.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
 
         def on_autosave_toggle():
             if autosave_timer_id["id"] is not None:
@@ -282,7 +352,7 @@ class EditHelper:
                     pass
                 autosave_timer_id["id"] = None
             if autosave_var.get() and not is_closing["closing"]:
-                autosave_timer_id["id"] = top.after(15000, autosave_tick)
+                autosave_timer_id["id"] = top.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
 
         def on_window_close():
             if has_unsaved_changes["modified"]:
@@ -300,11 +370,11 @@ class EditHelper:
             btn_frame,
             text="Autosave",
             variable=autosave_var,
-            command=on_autosave_toggle
+            command=on_autosave_toggle,
         ).pack(side=tk.LEFT)
 
         ttk.Button(btn_frame, text="Cancel", command=on_window_close).pack(side=tk.RIGHT, padx=(5, 0))
         ttk.Button(btn_frame, text="Save and close", command=lambda: perform_save(close_window=True)).pack(side=tk.RIGHT, padx=(5, 0))
         ttk.Button(btn_frame, text="Save and keep editing", command=lambda: perform_save(close_window=False)).pack(side=tk.RIGHT)
 
-        autosave_timer_id["id"] = top.after(15000, autosave_tick)
+        autosave_timer_id["id"] = top.after(AUTOSAVE_INTERVAL_MS, autosave_tick)

@@ -1,3 +1,4 @@
+# name=notriage.py
 #!/usr/bin/env bash
 # Header Prefatory Block
 # Base Name: notriage
@@ -14,7 +15,6 @@ exec python3 "$0" "$@"
 import sys
 import os
 import re
-import time
 import random
 import shutil
 import socket
@@ -28,7 +28,6 @@ missing = []
 try:
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox, simpledialog
-    import tkinter.messagebox as messagebox
 except ImportError:
     missing.append("Tkinter (Arch/CachyOS: 'sudo pacman -S tk' | Debian/Ubuntu: 'sudo apt install python3-tk')")
 
@@ -43,6 +42,9 @@ if missing:
         print(f"  • {item}")
     print("\nInstall the missing package(s) above and run Notriage again.\n")
     sys.exit(1)
+
+
+AUTOSAVE_INTERVAL_MS = 45000
 
 
 def restart_notriage(root):
@@ -80,6 +82,8 @@ from search_helper import SearchHelper
 from private_note_helper import PrivateNoteHelper, LOCKED_CONTENT_PLACEHOLDER
 from primer_helper import PrimerHelper
 from tag_helper import TagHelper
+from link_helper import LinkHelper
+from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
 
 
 APP_NAME = "Notriage"
@@ -224,7 +228,7 @@ def _order_note_for_yaml(note):
     if not isinstance(note, dict):
         return note
     ordered = {}
-    for key in ("title", "date", "created_at", "tags", "content", "id"):
+    for key in ("title", "date", "created_at", "category", "tags", "content", "id"):
         if key in note:
             if key == "created_at":
                 ordered[key] = _format_ordinal_unix_stamp(note[key])
@@ -253,7 +257,14 @@ def _dump_notes_yaml(notes_list, file_obj):
 
 def load_settings():
     """Loads user settings, auto-creating the file with defaults if it doesn't exist."""
-    default_settings = {"visual_feedback": True, "flash_duration": 300, "inline_expand_lines": 25}
+    default_settings = {
+        "visual_feedback": True,
+        "flash_duration": 300,
+        "inline_expand_lines": 25,
+        "links_clickable": True,
+        "link_display_style": "bold",
+        "link_color": "#1a5fb4",
+    }
 
     os.makedirs(CONFIG_DIR, exist_ok=True)
 
@@ -362,7 +373,9 @@ def _next_utc_day_counter_code(tag5="-----"):
     return code
 
 
-def _format_tag5(tags, parent=None, interactive=False):
+def _format_tag5(tags, parent=None, interactive=False, category=None):
+    if category is not None:
+        return FlagHelper.normalize_note_category(category)
     code5, _, _ = TagHelper.resolve_tag5(tags, parent=parent, interactive=interactive)
     return code5
 
@@ -568,10 +581,10 @@ def parse_date_string(date_str):
     return normalize_date(date_str)
 
 
-def generate_note_id(content=None, date_str=None, tags=None, created_at_str=None, existing_ids=None, seq_index=None, parent=None, interactive=False):
+def generate_note_id(content=None, date_str=None, tags=None, created_at_str=None, existing_ids=None, seq_index=None, parent=None, interactive=False, category=DEFAULT_CATEGORY_SLUG):
     yyyyddd = _to_ordinal_yyyyddd(date_str=date_str, created_at_str=created_at_str)
     xxx = get_or_create_install_id()
-    tag5 = _format_tag5(tags or [], parent=parent, interactive=interactive)
+    tag5 = _format_tag5(tags or [], parent=parent, interactive=interactive, category=category)
     taken = set(existing_ids or ())
 
     if seq_index is not None:
@@ -599,10 +612,6 @@ def _extract_quoted_title(line):
 
 
 def _extract_tag_tokens(line, allow_single_unlabeled=False):
-    """
-    Checks if a line consists exclusively of tag tokens (letters, digits, hyphens, underscores)
-    separated by commas or whitespace. Returns (tokens_list, is_single_unlabeled_word) or (None, False).
-    """
     s = line.strip()
     if not s:
         return None, False
@@ -745,20 +754,21 @@ def parse_note_chunk(chunk):
         if len(parts) == 3 and parts[2] != "DD":
             tags.append(date_str)
 
-    deduped_tags = list(dict.fromkeys(tags))
-    resolved_code5, _, _ = TagHelper.resolve_tag5(deduped_tags, parent=None, interactive=False)
-    _ = resolved_code5
+    deduped_tags = TagHelper.expand_auto_tags(list(dict.fromkeys(tags)))
     created_ts = _format_ordinal_unix_stamp(datetime.datetime.now().isoformat())
+    cat_slug = DEFAULT_CATEGORY_SLUG
     note_id = generate_note_id(
         content=content,
         date_str=date_str,
         tags=deduped_tags,
         created_at_str=created_ts,
+        category=cat_slug,
     )
     return {
         "title": title or "(No title provided)",
         "date": date_str,
         "created_at": created_ts,
+        "category": cat_slug,
         "tags": deduped_tags,
         "content": content,
         "id": note_id,
@@ -806,6 +816,8 @@ def ingest_file(file_path, app_instance=None):
     with open(target_path, "w", encoding="utf-8") as f:
         _dump_notes_yaml(to_write, f)
 
+    FlagHelper.save_category_counts(FlagHelper.compute_category_counts(existing_notes))
+
     today_iso = datetime.date.today().strftime("%Y-%m-%d")
     try:
         with open(file_path, "a", encoding="utf-8") as f:
@@ -841,10 +853,10 @@ class NotriageApp(tk.Tk):
         self.active_note_windows = {}
         self.active_notes_file = self._resolve_initial_notes_file()
         self.notes_loaded_label = None
-        self.active_file_bar_label = None
 
         self.private_helper = PrivateNoteHelper(self)
         self.load_data()
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
         self.setup_ui()
 
         splash = SplashHelper.show_splash(
@@ -872,9 +884,6 @@ class NotriageApp(tk.Tk):
         notes_count = len(self.notes_data) if hasattr(self, "notes_data") else 0
         if self.notes_loaded_label and self.notes_loaded_label.winfo_exists():
             self.notes_loaded_label.config(text=f"Notes loaded: {notes_count}")
-        active_path = getattr(self, "active_notes_file", None) or DATA_FILE
-        if self.active_file_bar_label and self.active_file_bar_label.winfo_exists():
-            self.active_file_bar_label.config(text=f"File: {os.path.basename(active_path)}")
 
     def _ui_open_note_file(self, return_to_prefs=False):
         if callable(self._add_note_leave_guard):
@@ -934,7 +943,7 @@ class NotriageApp(tk.Tk):
             messagebox.showerror("Merge Failed", msg, parent=self)
 
     def _is_n3_id_format(self, note_id):
-        return bool(re.match(r"^n3-\d{7}-[a-z0-9]{3}-[a-z]{2}-[a-z0-9-]{5}$", str(note_id or "").strip()))
+        return bool(re.match(r"^n3-\d{7}-[a-z0-9]{3}-[a-z]{2}-[a-z0-9-]{1,16}$", str(note_id or "").strip()))
 
     def _migrate_note_ids_if_needed(self):
         changed = False
@@ -945,8 +954,9 @@ class NotriageApp(tk.Tk):
             if not isinstance(note, dict):
                 continue
             orig_tags = list(note.get("tags", []))
-            code5, _, _ = TagHelper.resolve_tag5(orig_tags, parent=self, interactive=False)
             updated_tags = list(orig_tags)
+            cat_slug = FlagHelper.normalize_note_category(note.get("category"))
+            note["category"] = cat_slug
 
             cur_id = str(note.get("id") or "").strip()
             if self._is_n3_id_format(cur_id) and cur_id not in seen_ids:
@@ -957,8 +967,7 @@ class NotriageApp(tk.Tk):
                 date_str=note.get("date"),
                 created_at_str=note.get("created_at"),
             )
-            tag5 = code5
-            group_key = (yyyyddd, tag5)
+            group_key = (yyyyddd, cat_slug)
             seq_idx = group_seq.get(group_key, 0)
             new_id = generate_note_id(
                 content=note.get("content", ""),
@@ -969,6 +978,7 @@ class NotriageApp(tk.Tk):
                 seq_index=seq_idx,
                 parent=self,
                 interactive=False,
+                category=cat_slug,
             )
             group_seq[group_key] = seq_idx + 1
             note["id"] = new_id
@@ -1000,6 +1010,8 @@ class NotriageApp(tk.Tk):
                 if "primary_tag" not in note:
                     tags = note.get("tags", ["sort"])
                     note["primary_tag"] = tags[0] if tags else "sort"
+                if "category" not in note:
+                    note["category"] = DEFAULT_CATEGORY_SLUG
                 if self.private_helper.has_protected_tag(note) and not note.get("content"):
                     note["content"] = LOCKED_CONTENT_PLACEHOLDER
 
@@ -1013,7 +1025,6 @@ class NotriageApp(tk.Tk):
             _dump_notes_yaml(to_write, f)
 
     def open_note_file(self, file_path, topic_slug="genl"):
-        """Opens any valid YAML note file and sets it as the active note file."""
         if not file_path or not os.path.exists(file_path):
             return False, "Selected YAML note file does not exist."
         try:
@@ -1034,8 +1045,13 @@ class NotriageApp(tk.Tk):
         self.active_notes_file = file_path
         self.notes_data = notes_list
         for note in self.notes_data:
-            if isinstance(note, dict) and self.private_helper.has_protected_tag(note) and not note.get("content"):
-                note["content"] = LOCKED_CONTENT_PLACEHOLDER
+            if isinstance(note, dict):
+                if "category" not in note:
+                    note["category"] = DEFAULT_CATEGORY_SLUG
+                if self.private_helper.has_protected_tag(note) and not note.get("content"):
+                    note["content"] = LOCKED_CONTENT_PLACEHOLDER
+
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
 
         suggested_name = build_n3_note_filename(directory=os.path.dirname(file_path), topic_slug=topic_slug)
         naming_note = ""
@@ -1044,7 +1060,6 @@ class NotriageApp(tk.Tk):
         return True, f"Opened {os.path.basename(file_path)} ({len(self.notes_data)} notes){naming_note}."
 
     def create_new_n3_note_file(self, topic_slug="genl", directory=None):
-        """Creates a new empty n3-YYYYdddxx-<host7>-<topic4>.yaml file and switches to it."""
         target_dir = directory or CONFIG_DIR
         os.makedirs(target_dir, exist_ok=True)
         filename = build_n3_note_filename(
@@ -1056,14 +1071,10 @@ class NotriageApp(tk.Tk):
         self.active_notes_file = new_path
         self.notes_data = []
         self.save_data()
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
         return new_path
 
     def merge_note_files(self, incoming_file_path, topic_slug="genl", output_dir=None):
-        """
-        Safely merges incoming_file_path with the active note file into a new dated
-        n3-YYYYdddxx-<host7>-<topic4>.yaml file inside output_dir (default ~/.config/notriage),
-        after creating timestamped backups. Never overwrites source files in place.
-        """
         if not incoming_file_path or not os.path.exists(incoming_file_path):
             return False, "Incoming YAML note file does not exist.", None
 
@@ -1091,10 +1102,10 @@ class NotriageApp(tk.Tk):
 
         self.active_notes_file = merged_path
         self.notes_data = merged_notes
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
         return True, f"Merged {len(merged_notes)} notes into {merged_filename} (backups created).", merged_path
 
     def _get_exportable_notes(self, notes_list):
-        """Prompts to unlock any 'private' or 'hush' notes before exporting them in plain text."""
         protected = [n for n in notes_list if self.private_helper.has_protected_tag(n)]
         if not protected:
             return list(notes_list), True
@@ -1152,16 +1163,6 @@ class NotriageApp(tk.Tk):
         right_pane = ttk.Frame(main_container)
         right_pane.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-        file_bar = ttk.Frame(right_pane, padding=(0, 0, 0, 6))
-        file_bar.pack(side=tk.TOP, fill=tk.X)
-
-        ttk.Button(file_bar, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=False)).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(file_bar, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=False)).pack(side=tk.LEFT, padx=(0, 10))
-
-        active_basename = os.path.basename(getattr(self, "active_notes_file", None) or DATA_FILE)
-        self.active_file_bar_label = ttk.Label(file_bar, text=f"File: {active_basename}", font=("Helvetica", 9, "italic"), foreground="#555555")
-        self.active_file_bar_label.pack(side=tk.LEFT)
-
         self.content_frame = ttk.Frame(right_pane, padding=5)
         self.content_frame.pack(fill=tk.BOTH, expand=True)
 
@@ -1173,7 +1174,7 @@ class NotriageApp(tk.Tk):
             ("[5] Browse tags", self.show_tags_page),
             ("[6] See random", self.show_random_note),
             ("[7] About & Help", self.show_help_page),
-            ("[8] Preferences", self.show_prefs_page),
+            ("[8] Admin", self.show_prefs_page),
             ("[9] Quit", self.quit_app),
             ("[0] Restart", self.restart_app),
         ]
@@ -1241,6 +1242,7 @@ class NotriageApp(tk.Tk):
             self.load_data()
             self.notes_data = [n for n in self.notes_data if n.get("id") != note_id]
             self.save_data()
+            FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
             self._refresh_header_status()
             messagebox.showinfo("Deleted", f"Note {note_id} has been deleted.")
             if refresh_callback:
@@ -1248,14 +1250,31 @@ class NotriageApp(tk.Tk):
             else:
                 self.show_recent_page()
 
-    def update_note_in_db(self, updated_note, refresh_callback=None):
+    def autosave_note_in_db(self, updated_note, previous_id=None):
+        """Lightweight in-memory update + disk write during background autosave."""
+        lookup_id = previous_id or updated_note.get("id")
+        replaced = False
+        for idx, note in enumerate(self.notes_data):
+            if isinstance(note, dict) and (note.get("id") == lookup_id or note.get("id") == updated_note.get("id")):
+                self.notes_data[idx] = updated_note
+                replaced = True
+                break
+        if not replaced:
+            self.notes_data.insert(0, updated_note)
+        self.save_data()
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
+        self._refresh_header_status()
+
+    def update_note_in_db(self, updated_note, refresh_callback=None, previous_id=None):
         RecentHelper.record_edited(updated_note)
+        lookup_id = previous_id or updated_note.get("id")
         self.load_data()
         for idx, note in enumerate(self.notes_data):
-            if note.get("id") == updated_note.get("id"):
+            if note.get("id") == lookup_id or note.get("id") == updated_note.get("id"):
                 self.notes_data[idx] = updated_note
                 break
         self.save_data()
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
         self._refresh_header_status()
         if refresh_callback:
             refresh_callback()
@@ -1263,10 +1282,6 @@ class NotriageApp(tk.Tk):
             self.show_recent_page()
 
     def open_full_viewer(self, note, refresh_callback=None):
-        """
-        Opens a note for reading. If the note is already open in a window,
-        this brings that existing window to the front instead of creating a duplicate.
-        """
         if self.private_helper.has_protected_tag(note):
             revealed = self.private_helper.reveal_note_content(
                 note,
@@ -1311,14 +1326,26 @@ class NotriageApp(tk.Tk):
 
         ttk.Button(top_bar, text="Delete Note", command=do_delete).pack(side=tk.RIGHT)
 
-        txt = tk.Text(top, wrap=tk.WORD, padx=10, pady=10)
-        txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
-        txt.insert(
-            tk.END,
+        prefix_header = (
             f"Date: {note['date']}\nTitle: {note.get('title', '(No title provided)')}\nTags: {', '.join(note.get('tags', []))}\n"
             + "=" * 60
             + "\n\n"
-            + display_content,
+        )
+
+        txt = tk.Text(top, wrap=tk.WORD, padx=10, pady=10)
+        txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        txt.insert(tk.END, prefix_header + display_content)
+
+        settings = load_settings()
+        body_start_index = f"1.0 + {len(prefix_header)} chars"
+        LinkHelper.apply_links_to_text_widget(
+            txt,
+            display_content,
+            clickable=bool(settings.get("links_clickable", True)),
+            style_mode=settings.get("link_display_style", "bold"),
+            link_color=settings.get("link_color", "#1a5fb4"),
+            start_index=body_start_index,
+            parent=top,
         )
 
         txt.config(state=tk.NORMAL)
@@ -1327,7 +1354,6 @@ class NotriageApp(tk.Tk):
         attach_context_menu(txt)
 
     def _confirm_tag_navigation_if_editing(self):
-        """Prompts when leaving an active Add-Note guard via a tag click; 'OK' is default."""
         if not callable(self._add_note_leave_guard):
             return True
 
@@ -1372,15 +1398,14 @@ class NotriageApp(tk.Tk):
         return proceed["ok"]
 
     def _handle_note_tag_click(self, tag_name):
-        """Handles clicking a tag link on a note card while respecting active edit guards."""
         if not self._confirm_tag_navigation_if_editing():
             return
         self._add_note_leave_guard = None
         self._current_add_content_text = None
         self.filter_notes_by_tag(tag_name)
 
-    def _render_clickable_note_tags(self, parent_card, note):
-        """Renders note tags as wrapping, link-style clickable labels without Primary Tag."""
+    def _render_clickable_note_tags(self, parent_card, note, flag_cfg=None):
+        cfg = flag_cfg if isinstance(flag_cfg, dict) else FlagHelper.load_config()
         meta_row = tk.Frame(parent_card, bg="#ffffff")
         meta_row.pack(fill=tk.X, pady=(0, 6))
 
@@ -1396,7 +1421,10 @@ class NotriageApp(tk.Tk):
         tags_wrap_frame = tk.Frame(meta_row, bg="#ffffff")
         tags_wrap_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
-        tags_list = [t for t in note.get("tags", []) if not TagHelper.is_padded_id_token(t)]
+        tags_list = [
+            t for t in note.get("tags", [])
+            if not TagHelper.is_padded_id_token(t) and not FlagHelper.is_valid_flag_tag(t, cfg=cfg)
+        ]
         tag_widgets = []
 
         normal_font = ("Helvetica", 8, "underline")
@@ -1469,15 +1497,38 @@ class NotriageApp(tk.Tk):
         tags_wrap_frame.bind("<Configure>", layout_tags)
         tags_wrap_frame.after_idle(layout_tags)
 
+    def _forward_wheel_to_ancestor_canvas(self, widget, event):
+        cur = widget.master
+        while cur is not None:
+            if isinstance(cur, tk.Canvas):
+                if getattr(event, "num", None) == 4:
+                    cur.yview_scroll(-3, "units")
+                    return "break"
+                if getattr(event, "num", None) == 5:
+                    cur.yview_scroll(3, "units")
+                    return "break"
+                if getattr(event, "delta", 0):
+                    steps = int(-1 * (event.delta / 120)) or (-1 if event.delta > 0 else 1)
+                    cur.yview_scroll(steps, "units")
+                    return "break"
+            cur = cur.master
+        return None
+
     def render_note_card(self, parent_frame, note, refresh_callback=None):
         card = ttk.Frame(parent_frame, style="Card.TFrame", padding=12)
         card.pack(fill=tk.X, pady=6, padx=4)
+
+        flag_cfg = FlagHelper.load_config()
+        if flag_cfg.get("enabled", True) and flag_cfg.get("placement") == "above_header":
+            above_row = FlagHelper.render_note_flag_row(card, note, cfg=flag_cfg)
+            if above_row is not None:
+                above_row.pack(anchor=tk.W, pady=(0, 4))
 
         is_protected = self.private_helper.has_protected_tag(note)
         header_str = f"[{note['date']}]  {note.get('title', '(No title provided)')}"
         ttk.Label(card, text=header_str, style="CardHeader.TLabel").pack(anchor=tk.W, pady=(0, 2))
 
-        self._render_clickable_note_tags(card, note)
+        self._render_clickable_note_tags(card, note, flag_cfg=flag_cfg)
 
         if is_protected and not self.private_helper.is_unlocked():
             raw_body = LOCKED_CONTENT_PLACEHOLDER
@@ -1488,57 +1539,168 @@ class NotriageApp(tk.Tk):
             raw_body = note["content"]
 
         display_content = expand_shorthand(raw_body) if self.expand_shorthand_var.get() else raw_body
-        lines = display_content.splitlines()
-        is_long_note = len(lines) > 10
         expanded_state = {"expanded": False}
+        long_note_state = {"is_long": False}
+        expand_btn_ref = {"btn": None}
 
-        def get_card_body_text():
-            if not is_long_note:
-                return display_content
-            if not expanded_state["expanded"]:
-                return "\n".join(lines[:10]) + "\n[... truncated (exceeds 10 lines) ...]"
-            settings = load_settings()
+        try:
+            max_expand_lines = int(load_settings().get("inline_expand_lines", 25))
+            if max_expand_lines < 0:
+                max_expand_lines = 25
+        except Exception:
+            max_expand_lines = 25
+
+        body_text = tk.Text(
+            card,
+            wrap=tk.WORD,
+            bg="#ffffff",
+            fg="#111111",
+            font=("Helvetica", 9),
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            height=1,
+            undo=False,
+        )
+        body_text.pack(anchor=tk.W, fill=tk.X, expand=True, pady=(2, 8))
+
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            body_text.bind(seq, lambda e, w=body_text: self._forward_wheel_to_ancestor_canvas(w, e))
+
+        def count_visual_lines(text_str):
+            if not text_str:
+                return 1
+            if not body_text.winfo_exists():
+                return max(1, len(text_str.splitlines()))
+            body_text.update_idletasks()
             try:
-                max_lines = int(settings.get("inline_expand_lines", 25))
+                raw_counts = body_text.count("1.0", "end-1c", "displaylines")
             except Exception:
-                max_lines = 25
-            if max_lines > 0 and len(lines) > max_lines:
-                return "\n".join(lines[:max_lines]) + f"\n[... inline limit reached ({max_lines} lines); use Pop out for full note ...]"
-            return display_content
+                raw_counts = None
+            if raw_counts and len(raw_counts) > 0 and raw_counts[0] is not None:
+                return max(1, int(raw_counts[0]))
+            return max(1, len(text_str.splitlines()))
 
-        body_label = ttk.Label(card, text=get_card_body_text(), justify=tk.LEFT, style="CardBody.TLabel")
-        body_label.pack(anchor=tk.W, fill=tk.X, expand=True, pady=(2, 8))
-        card.bind("<Configure>", lambda e: body_label.config(wraplength=max(100, e.width - 24)))
+        def truncate_to_display_lines(text_str, max_vis_lines):
+            lo, hi = 0, len(text_str)
+            best = 0
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                candidate = text_str[:mid]
+                body_text.delete("1.0", tk.END)
+                body_text.insert("1.0", candidate)
+                if count_visual_lines(candidate) <= max_vis_lines:
+                    best = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            trimmed = text_str[:best].rstrip()
+            return trimmed if trimmed else text_str[:best]
+
+        def refresh_card_body_content():
+            if not body_text.winfo_exists():
+                return
+            current_settings = load_settings()
+            try:
+                cur_max_expand = int(current_settings.get("inline_expand_lines", 25))
+                if cur_max_expand < 0:
+                    cur_max_expand = 25
+            except Exception:
+                cur_max_expand = max_expand_lines
+
+            body_text.config(state=tk.NORMAL)
+            body_text.delete("1.0", tk.END)
+            body_text.insert("1.0", display_content)
+            LinkHelper.apply_links_to_text_widget(
+                body_text,
+                display_content,
+                clickable=bool(current_settings.get("links_clickable", True)),
+                style_mode=current_settings.get("link_display_style", "bold"),
+                link_color=current_settings.get("link_color", "#1a5fb4"),
+                start_index="1.0",
+                parent=self,
+            )
+
+            total_visual_lines = count_visual_lines(display_content)
+            is_long = total_visual_lines > 10
+            long_note_state["is_long"] = is_long
+
+            if not is_long:
+                final_str = display_content
+            elif not expanded_state["expanded"]:
+                clipped = truncate_to_display_lines(display_content, 10)
+                final_str = f"{clipped}\n[... truncated (exceeds 10 lines) ...]"
+            else:
+                if cur_max_expand > 0 and total_visual_lines > cur_max_expand:
+                    clipped = truncate_to_display_lines(display_content, cur_max_expand)
+                    final_str = f"{clipped}\n[... inline limit reached ({cur_max_expand} lines); use Pop out for full note ...]"
+                else:
+                    final_str = display_content
+
+            body_text.delete("1.0", tk.END)
+            body_text.insert("1.0", final_str)
+
+            LinkHelper.apply_links_to_text_widget(
+                body_text,
+                final_str,
+                clickable=bool(current_settings.get("links_clickable", True)),
+                style_mode=current_settings.get("link_display_style", "bold"),
+                link_color=current_settings.get("link_color", "#1a5fb4"),
+                start_index="1.0",
+                parent=self,
+            )
+            body_text.bind("<Key>", lambda e: "break" if e.keysym not in ("Control_L", "Control_R", "c", "C", "Insert") else None)
+            attach_context_menu(body_text)
+
+            measured_lines = count_visual_lines(final_str)
+            line_count = measured_lines + (0 if is_long else 1)
+            body_text.config(height=line_count)
+
+            btn_w = expand_btn_ref["btn"]
+            if btn_w is not None and btn_w.winfo_exists():
+                if is_long:
+                    if not btn_w.winfo_manager():
+                        btn_w.pack(side=tk.LEFT, padx=(0, 5))
+                    btn_w.config(text="Collapse" if expanded_state["expanded"] else "Expand here")
+                elif btn_w.winfo_manager():
+                    btn_w.pack_forget()
+
+        refresh_card_body_content()
+
+        if flag_cfg.get("enabled", True) and flag_cfg.get("placement", "above_buttons") != "above_header":
+            below_row = FlagHelper.render_note_flag_row(card, note, cfg=flag_cfg)
+            if below_row is not None:
+                below_row.pack(anchor=tk.W, padx=4, pady=(2, 2))
 
         btn_frame = ttk.Frame(card, style="Card.TFrame")
         btn_frame.pack(anchor=tk.W, fill=tk.X, padx=4, pady=(6, 4))
 
         tk.Button(btn_frame, text="Pop out", font=("Helvetica", 9), padx=8, pady=2, command=lambda: self.open_full_viewer(note, refresh_callback)).pack(side=tk.LEFT, padx=(0, 5))
 
-        if is_long_note:
-            expand_btn = tk.Button(btn_frame, text="Expand here", font=("Helvetica", 9), padx=8, pady=2)
+        def toggle_expand_here():
+            if not expanded_state["expanded"] and is_protected:
+                revealed = self.private_helper.reveal_note_content(
+                    note,
+                    parent=self,
+                    reason_text="Enter your password or PIN to expand this private/hush note.",
+                )
+                if revealed is None:
+                    return
+            expanded_state["expanded"] = not expanded_state["expanded"]
+            if expanded_state["expanded"]:
+                RecentHelper.record_viewed(self, note)
+            refresh_card_body_content()
+            card.update_idletasks()
 
-            def toggle_expand_here():
-                if not expanded_state["expanded"] and is_protected:
-                    revealed = self.private_helper.reveal_note_content(
-                        note,
-                        parent=self,
-                        reason_text="Enter your password or PIN to expand this private/hush note.",
-                    )
-                    if revealed is None:
-                        return
-                expanded_state["expanded"] = not expanded_state["expanded"]
-                if expanded_state["expanded"]:
-                    RecentHelper.record_viewed(self, note)
-                body_label.config(text=get_card_body_text())
-                expand_btn.config(text="Collapse" if expanded_state["expanded"] else "Expand here")
-                card.update_idletasks()
-
-            expand_btn.config(command=toggle_expand_here)
+        expand_btn = tk.Button(btn_frame, text="Expand here", font=("Helvetica", 9), padx=8, pady=2, command=toggle_expand_here)
+        expand_btn_ref["btn"] = expand_btn
+        if long_note_state["is_long"]:
             expand_btn.pack(side=tk.LEFT, padx=(0, 5))
 
         tk.Button(btn_frame, text="Delete", font=("Helvetica", 9), padx=8, pady=2, command=lambda: self.delete_note(note["id"], refresh_callback)).pack(side=tk.LEFT)
-        tk.Button(btn_frame, text="Edit", font=("Helvetica", 9), padx=8, pady=2, command=lambda: (RecentHelper.record_viewed(self, note), EditHelper.open_editor(self, note, lambda updated: self.update_note_in_db(updated, refresh_callback), private_helper=self.private_helper))).pack(side=tk.LEFT, padx=(5, 0))
+        tk.Button(btn_frame, text="Edit", font=("Helvetica", 9), padx=8, pady=2, command=lambda: (RecentHelper.record_viewed(self, note), EditHelper.open_editor(self, note, lambda updated, prev_id=None: self.update_note_in_db(updated, refresh_callback, previous_id=prev_id), private_helper=self.private_helper))).pack(side=tk.LEFT, padx=(5, 0))
 
         ttk.Label(card, text=f"ID: {note['id']}", style="CardMeta.TLabel").pack(anchor=tk.W, padx=4, pady=(4, 6))
 
@@ -1560,26 +1722,41 @@ class NotriageApp(tk.Tk):
         form_frame.pack(fill=tk.BOTH, expand=True, pady=5)
 
         today_str = datetime.date.today().strftime("%Y-%m-%d")
+        selectable_cats = FlagHelper.get_selectable_categories()
+        unset_label = UNSET_CATEGORY_LABEL
+        cat_label_to_slug = {unset_label: DEFAULT_CATEGORY_SLUG}
+        cat_labels = [unset_label]
+        for c_item in selectable_cats:
+            lbl = c_item["label"]
+            cat_label_to_slug[lbl] = c_item["slug"]
+            cat_labels.append(lbl)
 
-        ttk.Label(form_frame, text="Date").grid(row=0, column=0, sticky=tk.W, pady=2)
+        label_pad_x = (0, 10)
+
+        ttk.Label(form_frame, text="Date").grid(row=0, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
         date_entry = ttk.Entry(form_frame)
         date_entry.insert(0, today_str)
         date_entry.grid(row=0, column=1, sticky=tk.EW, pady=2)
 
-        ttk.Label(form_frame, text="Tags").grid(row=1, column=0, sticky=tk.W, pady=2)
+        ttk.Label(form_frame, text="Tags").grid(row=1, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
         tags_entry = ttk.Entry(form_frame)
         tags_entry.insert(0, "sort")
         tags_entry.grid(row=1, column=1, sticky=tk.EW, pady=2)
 
-        ttk.Label(form_frame, text="Title").grid(row=2, column=0, sticky=tk.W, pady=2)
-        title_entry = ttk.Entry(form_frame)
-        title_entry.grid(row=2, column=1, sticky=tk.EW, pady=2)
+        ttk.Label(form_frame, text="Category").grid(row=2, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
+        category_var = tk.StringVar(value=unset_label)
+        category_combo = ttk.Combobox(form_frame, textvariable=category_var, values=cat_labels, state="readonly")
+        category_combo.grid(row=2, column=1, sticky=tk.EW, pady=2)
 
-        ttk.Label(form_frame, text="Note").grid(row=3, column=0, sticky=tk.NW, pady=2)
-        content_text = tk.Text(form_frame, wrap=tk.WORD, height=12, undo=True)
+        ttk.Label(form_frame, text="Title").grid(row=3, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
+        title_entry = ttk.Entry(form_frame)
+        title_entry.grid(row=3, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(form_frame, text="Note").grid(row=4, column=0, sticky=tk.NW, padx=label_pad_x, pady=2)
+        content_text = tk.Text(form_frame, wrap=tk.WORD, height=14, undo=True)
         self._current_add_content_text = content_text
 
-        content_text.grid(row=3, column=1, sticky=tk.NSEW, pady=2)
+        content_text.grid(row=4, column=1, sticky=tk.NSEW, pady=2)
         form_frame.columnconfigure(1, weight=1)
 
         attach_context_menu(date_entry)
@@ -1593,10 +1770,11 @@ class NotriageApp(tk.Tk):
         toast_timer_id = {"id": None}
         toast_win_ref = {"win": None}
         draft_note_id = {"id": None}
+        draft_category_slug = {"slug": None}
         page_active = {"active": True}
 
         status_label = ttk.Label(form_frame, text="", font=("Helvetica", 9, "italic"), foreground="#555555")
-        status_label.grid(row=4, column=1, sticky=tk.W, pady=(4, 0))
+        status_label.grid(row=5, column=1, sticky=tk.W, pady=(4, 0))
 
         def format_saved_message(raw_title_str):
             cleaned = (raw_title_str or "").strip()
@@ -1660,6 +1838,7 @@ class NotriageApp(tk.Tk):
 
         date_entry.bind("<Key>", mark_modified)
         tags_entry.bind("<Key>", mark_modified)
+        category_combo.bind("<<ComboboxSelected>>", mark_modified)
         title_entry.bind("<Key>", mark_modified)
         content_text.bind("<Key>", mark_modified)
 
@@ -1668,10 +1847,12 @@ class NotriageApp(tk.Tk):
             t_val = title_entry.get().strip()
             g_val = tags_entry.get().strip()
             d_val = date_entry.get().strip()
+            cat_slug = cat_label_to_slug.get(category_var.get(), DEFAULT_CATEGORY_SLUG)
             non_default_meta = (
                 bool(t_val)
                 or (g_val and g_val != "sort")
                 or (d_val and d_val != today_str)
+                or (cat_slug != DEFAULT_CATEGORY_SLUG)
             )
             return bool(c_val) or (has_unsaved_changes["modified"] and (bool(c_val) or non_default_meta))
 
@@ -1699,6 +1880,7 @@ class NotriageApp(tk.Tk):
         def save_new_note(silent_empty=False, navigate_after=True, is_autosave=False):
             date_val = date_entry.get().strip() or today_str
             tags_val = tags_entry.get().strip()
+            cat_slug = cat_label_to_slug.get(category_var.get(), DEFAULT_CATEGORY_SLUG)
             title_val = title_entry.get().strip()
             content_val = content_text.get("1.0", tk.END).strip()
 
@@ -1707,9 +1889,10 @@ class NotriageApp(tk.Tk):
                     messagebox.showwarning("Validation Error", "Note content cannot be empty.")
                 return False
 
-            tags_list = [t.strip().lower() for t in tags_val.replace(",", " ").split() if t.strip()]
-            if not tags_list:
-                tags_list = ["sort"]
+            raw_tags_list = [t.strip().lower() for t in tags_val.replace(",", " ").split() if t.strip()]
+            if not raw_tags_list:
+                raw_tags_list = ["sort"]
+            tags_list = TagHelper.expand_auto_tags(raw_tags_list)
 
             if self.private_helper.has_protected_tag(tags_list):
                 if is_autosave and not self.private_helper.is_unlocked():
@@ -1719,13 +1902,6 @@ class NotriageApp(tk.Tk):
                     reason_text="Enter your password or PIN to tag a note as 'private' or 'hush'.",
                 ):
                     return False
-
-            code5, _, canceled = TagHelper.resolve_tag5(
-                tags_list, parent=self, interactive=not is_autosave
-            )
-            if canceled:
-                return False
-            _ = code5
 
             existing_idx = (
                 next(
@@ -1740,7 +1916,7 @@ class NotriageApp(tk.Tk):
                 if existing_idx is not None and self.notes_data[existing_idx].get("created_at")
                 else _format_ordinal_unix_stamp(datetime.datetime.now().isoformat())
             )
-            if draft_note_id["id"] is None:
+            if draft_note_id["id"] is None or draft_category_slug["slug"] != cat_slug:
                 draft_note_id["id"] = generate_note_id(
                     content=content_val,
                     date_str=date_val,
@@ -1749,12 +1925,16 @@ class NotriageApp(tk.Tk):
                     existing_ids={n.get("id") for n in self.notes_data if isinstance(n, dict)},
                     parent=self,
                     interactive=False,
+                    category=cat_slug,
                 )
+            prev_cat_slug = draft_category_slug["slug"]
+            draft_category_slug["slug"] = cat_slug
 
             note_record = {
                 "title": title_val,
                 "date": date_val,
                 "created_at": created_ts,
+                "category": cat_slug,
                 "tags": tags_list,
                 "content": content_val,
                 "id": draft_note_id["id"],
@@ -1764,8 +1944,12 @@ class NotriageApp(tk.Tk):
 
             if existing_idx is not None:
                 self.notes_data[existing_idx] = note_record
+                if prev_cat_slug and prev_cat_slug != cat_slug:
+                    FlagHelper.increment_category_count(prev_cat_slug, delta=-1)
+                    FlagHelper.increment_category_count(cat_slug, delta=1)
             else:
                 self.notes_data.insert(0, note_record)
+                FlagHelper.increment_category_count(cat_slug, delta=1)
 
             self.save_data()
             self._refresh_header_status()
@@ -1774,7 +1958,8 @@ class NotriageApp(tk.Tk):
             saved_msg = format_saved_message(title_val)
             if status_label.winfo_exists():
                 status_label.config(text=saved_msg)
-            show_momentary_toast(saved_msg)
+            if not is_autosave:
+                show_momentary_toast(saved_msg)
 
             if navigate_after:
                 page_active["active"] = False
@@ -1863,7 +2048,7 @@ class NotriageApp(tk.Tk):
             if autosave_var.get() and has_unsaved_changes["modified"]:
                 save_new_note(silent_empty=True, navigate_after=False, is_autosave=True)
             if autosave_var.get() and page_active["active"] and self.winfo_exists():
-                autosave_timer_id["id"] = self.after(15000, autosave_tick)
+                autosave_timer_id["id"] = self.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
 
         def on_autosave_toggle():
             if autosave_timer_id["id"] is not None:
@@ -1873,12 +2058,12 @@ class NotriageApp(tk.Tk):
                     pass
                 autosave_timer_id["id"] = None
             if autosave_var.get() and page_active["active"]:
-                autosave_timer_id["id"] = self.after(15000, autosave_tick)
+                autosave_timer_id["id"] = self.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
 
-        form_frame.rowconfigure(3, weight=1)
+        form_frame.rowconfigure(4, weight=1)
 
         btn_frame = ttk.Frame(form_frame)
-        btn_frame.grid(row=4, column=1, sticky=tk.E, pady=(10, 0))
+        btn_frame.grid(row=5, column=1, sticky=tk.E, pady=(10, 0))
 
         ttk.Checkbutton(
             btn_frame,
@@ -1894,7 +2079,7 @@ class NotriageApp(tk.Tk):
         )
         save_btn.pack(side=tk.RIGHT)
 
-        autosave_timer_id["id"] = self.after(15000, autosave_tick)
+        autosave_timer_id["id"] = self.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
 
     def show_ingest_page(self):
         self.clear_content()
@@ -1917,13 +2102,24 @@ class NotriageApp(tk.Tk):
     def show_tags_page(self):
         self.clear_content()
         self.load_data()
-        ttk.Label(self.content_frame, text="Browse Tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        flag_cfg = FlagHelper.load_config()
+        tag_colors = flag_cfg.get("tag_colors", {})
+        flags_enabled = bool(flag_cfg.get("enabled", True))
+
+        ttk.Label(self.content_frame, text="Browse Tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 2))
 
         tag_counts = {}
         for note in self.notes_data:
             for tag in note.get("tags", []):
-                if not TagHelper.is_padded_id_token(tag):
+                if not TagHelper.is_padded_id_token(tag) and not FlagHelper.is_valid_flag_tag(tag, cfg=flag_cfg):
                     tag_counts[tag] = tag_counts.get(tag, 0) + 1
+
+        ttk.Label(
+            self.content_frame,
+            text=f"{len(tag_counts)} active tags",
+            font=("Helvetica", 9, "italic"),
+            foreground="#555555",
+        ).pack(anchor=tk.W, pady=(0, 6))
 
         if not tag_counts:
             ttk.Label(self.content_frame, text="No tags found in storage.").pack(anchor=tk.W)
@@ -1932,20 +2128,18 @@ class NotriageApp(tk.Tk):
         sort_bar = ttk.Frame(self.content_frame)
         sort_bar.pack(anchor=tk.W, fill=tk.X, pady=(0, 6))
 
-        ttk.Label(sort_bar, text="Sort by:").pack(side=tk.LEFT, padx=(0, 5))
-
         sort_mode_var = tk.StringVar(value="Frequency")
-        sort_combo = ttk.Combobox(
-            sort_bar,
-            textvariable=sort_mode_var,
-            values=["Frequency", "Alphabetical", "Recency", "Random"],
-            width=14,
-            state="readonly",
-        )
-        sort_combo.pack(side=tk.LEFT, padx=(0, 8))
-
         random_order_ref = {"items": []}
         current_cols_ref = {"cols": 3}
+        sort_buttons = {}
+
+        def update_sort_button_styles():
+            cur_mode = sort_mode_var.get()
+            for mode_key, btn in sort_buttons.items():
+                if mode_key == cur_mode:
+                    btn.config(relief=tk.SUNKEN, bg="#d9e8f5", font=("Helvetica", 9, "bold"))
+                else:
+                    btn.config(relief=tk.RAISED, bg="#f0f0f0", font=("Helvetica", 9))
 
         def build_sorted_tag_items():
             mode = sort_mode_var.get()
@@ -1989,7 +2183,7 @@ class NotriageApp(tk.Tk):
         grid_container.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
         def compute_column_count(available_width):
-            min_col_width = 125
+            min_col_width = 140
             if available_width <= 0:
                 return 3
             return max(1, available_width // min_col_width)
@@ -2011,42 +2205,86 @@ class NotriageApp(tk.Tk):
                 row_num = index // cols
                 col_num = index % cols
 
-                btn = ttk.Button(grid_container, text=f"{tag} ({count})", command=lambda t=tag: self.filter_notes_by_tag(t))
-                btn.grid(row=row_num, column=col_num, padx=4, pady=4, sticky="ew")
+                cell = ttk.Frame(grid_container)
+                cell.grid(row=row_num, column=col_num, padx=4, pady=4, sticky="ew")
+
+                assigned_col = tag_colors.get(str(tag).lower()) if flags_enabled else None
+                sw = FlagHelper.create_swatch_canvas(
+                    cell,
+                    color_name=assigned_col,
+                    size_str=flag_cfg.get("size", "10x10"),
+                    cfg=flag_cfg,
+                    bg="#f0f0f0",
+                )
+                sw.pack(side=tk.LEFT, padx=(0, 4))
+
+                btn = ttk.Button(cell, text=f"{tag} ({count})", command=lambda t=tag: self.filter_notes_by_tag(t))
+                btn.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
             for c in range(cols):
                 grid_container.columnconfigure(c, weight=1)
 
-        def on_sort_changed(event=None):
-            if sort_mode_var.get() == "Random":
+        def select_sort_mode(mode_key):
+            sort_mode_var.set(mode_key)
+            if mode_key == "Random":
                 items = list(tag_counts.items())
                 random.shuffle(items)
                 random_order_ref["items"] = items
-            reshuffle_btn.config(state=tk.NORMAL if sort_mode_var.get() == "Random" else tk.DISABLED)
+            update_sort_button_styles()
             render_tag_grid(force=True)
 
-        def do_reshuffle():
-            items = list(tag_counts.items())
-            random.shuffle(items)
-            random_order_ref["items"] = items
-            render_tag_grid(force=True)
+        button_specs = [
+            ("Frequency", "By frequency"),
+            ("Recency", "By recency"),
+            ("Alphabetical", "Alphabetically"),
+            ("Random", "Random!"),
+        ]
+        for mode_key, btn_label in button_specs:
+            btn = tk.Button(
+                sort_bar,
+                text=btn_label,
+                padx=10,
+                pady=2,
+                command=lambda m=mode_key: select_sort_mode(m),
+            )
+            btn.pack(side=tk.LEFT, padx=(0, 6))
+            sort_buttons[mode_key] = btn
 
-        reshuffle_btn = ttk.Button(sort_bar, text="Reshuffle", command=do_reshuffle, state=tk.DISABLED)
-        reshuffle_btn.pack(side=tk.LEFT)
-
-        sort_combo.bind("<<ComboboxSelected>>", on_sort_changed)
+        update_sort_button_styles()
         grid_container.bind("<Configure>", lambda e: render_tag_grid(force=False))
 
         render_tag_grid(force=True)
 
     def filter_notes_by_tag(self, target_tag):
         self.clear_content()
-        ttk.Label(self.content_frame, text=f"Notes Tagged: '{target_tag}'", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+
+        header_row = ttk.Frame(self.content_frame)
+        header_row.pack(fill=tk.X, pady=(0, 5))
+
+        ttk.Label(
+            header_row,
+            text=f"Notes tagged '{target_tag}':",
+            font=("Helvetica", 12, "bold"),
+        ).pack(side=tk.LEFT, anchor=tk.W)
+
+        assign_btn = tk.Button(
+            header_row,
+            text="Assign color flag",
+            font=("Helvetica", 8),
+            padx=6,
+            pady=1,
+            command=lambda: FlagHelper.open_assign_flag_dialog(
+                self,
+                target_tag,
+                on_saved=lambda: self.filter_notes_by_tag(target_tag),
+            ),
+        )
+        assign_btn.pack(side=tk.RIGHT, anchor=tk.E)
+
         matching_notes = [] if TagHelper.is_padded_id_token(target_tag) else [n for n in self.notes_data if target_tag in n.get("tags", [])]
         if not matching_notes:
             ttk.Label(self.content_frame, text="No notes found with this tag.").pack(anchor=tk.W)
             return
-        scroll_frame = self.create_scrollable_card_container()
 
         def do_export_tag():
             exportable_notes, ok = self._get_exportable_notes(matching_notes)
@@ -2059,7 +2297,11 @@ class NotriageApp(tk.Tk):
             else:
                 messagebox.showerror("Export Failed", msg)
 
-        ttk.Button(scroll_frame, text="Export these notes", command=do_export_tag).pack(anchor=tk.W, pady=(0, 10))
+        bottom_bar = ttk.Frame(self.content_frame)
+        bottom_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        ttk.Button(bottom_bar, text="Export", command=do_export_tag).pack(side=tk.LEFT, anchor=tk.W)
+
+        scroll_frame = self.create_scrollable_card_container()
 
         for note in matching_notes:
             self.render_note_card(scroll_frame, note, refresh_callback=lambda: self.filter_notes_by_tag(target_tag))
@@ -2075,20 +2317,25 @@ class NotriageApp(tk.Tk):
         self.render_note_card(scroll_frame, random.choice(self.notes_data), refresh_callback=self.show_random_note)
 
     def show_help_page(self):
-        """Displays the card-styled About & Help view via InfoHelper."""
         InfoHelper.show_help_page(self)
 
     def show_prefs_page(self):
         self.clear_content()
         settings = load_settings()
+        flag_cfg = FlagHelper.load_config()
 
-        ttk.Label(self.content_frame, text="Preferences", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
+        scroll_container = self.create_scrollable_card_container()
+        prefs_frame = ttk.Frame(scroll_container)
+        prefs_frame.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+
+        ttk.Label(prefs_frame, text="Admin options", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
+        ttk.Label(prefs_frame, text="Cut & Paste behavior", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
         feedback_var = tk.BooleanVar(value=settings.get("visual_feedback", True))
-        chk = ttk.Checkbutton(self.content_frame, text="Show visual feedback on Cut / Copy / Paste", variable=feedback_var)
+        chk = ttk.Checkbutton(prefs_frame, text="Show visual feedback on Cut / Copy / Paste", variable=feedback_var)
         chk.pack(anchor=tk.W, pady=5)
 
-        dur_frame = ttk.Frame(self.content_frame)
+        dur_frame = ttk.Frame(prefs_frame)
         dur_frame.pack(anchor=tk.W, pady=5)
         ttk.Label(dur_frame, text="Flash duration (milliseconds):").pack(side=tk.LEFT, padx=(0, 5))
 
@@ -2096,7 +2343,7 @@ class NotriageApp(tk.Tk):
         dur_entry.insert(0, str(settings.get("flash_duration", 300)))
         dur_entry.pack(side=tk.LEFT)
 
-        expand_frame = ttk.Frame(self.content_frame)
+        expand_frame = ttk.Frame(prefs_frame)
         expand_frame.pack(anchor=tk.W, pady=5)
         ttk.Label(expand_frame, text="Inline expand max lines (0 = full note):").pack(side=tk.LEFT, padx=(0, 5))
 
@@ -2104,7 +2351,117 @@ class NotriageApp(tk.Tk):
         expand_entry.insert(0, str(settings.get("inline_expand_lines", 25)))
         expand_entry.pack(side=tk.LEFT)
 
-        install_frame = ttk.Frame(self.content_frame)
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+        ttk.Label(prefs_frame, text="Hyperlink display", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+
+        links_clickable_var = tk.BooleanVar(value=bool(settings.get("links_clickable", True)))
+        ttk.Checkbutton(
+            prefs_frame,
+            text="Make detected links clickable in reading views",
+            variable=links_clickable_var,
+        ).pack(anchor=tk.W, pady=4)
+
+        style_row = ttk.Frame(prefs_frame)
+        style_row.pack(anchor=tk.W, pady=4)
+        ttk.Label(style_row, text="Link display style:").pack(side=tk.LEFT, padx=(0, 5))
+
+        link_style_var = tk.StringVar(value=str(settings.get("link_display_style", "bold")))
+        link_style_combo = ttk.Combobox(
+            style_row,
+            textvariable=link_style_var,
+            values=["plain", "bold", "italic", "underline", "color"],
+            width=12,
+            state="readonly",
+        )
+        link_style_combo.pack(side=tk.LEFT, padx=(0, 10))
+
+        ttk.Label(style_row, text="Color (when 'color'):").pack(side=tk.LEFT, padx=(0, 4))
+        link_color_entry = ttk.Entry(style_row, width=10)
+        link_color_entry.insert(0, str(settings.get("link_color", "#1a5fb4")))
+        link_color_entry.pack(side=tk.LEFT)
+
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+        ttk.Label(prefs_frame, text="Color flags", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+
+        flags_enabled_var = tk.BooleanVar(value=bool(flag_cfg.get("enabled", True)))
+        ttk.Checkbutton(
+            prefs_frame,
+            text="Activate color flags",
+            variable=flags_enabled_var,
+        ).pack(anchor=tk.W, pady=3)
+
+        flag_opts_row = ttk.Frame(prefs_frame)
+        flag_opts_row.pack(anchor=tk.W, pady=4)
+
+        ttk.Label(flag_opts_row, text="Position on note:").pack(side=tk.LEFT, padx=(0, 5))
+        placement_labels = {
+            "above_buttons": "Above buttons",
+            "above_header": "Above note header",
+        }
+        inv_placement_labels = {v: k for k, v in placement_labels.items()}
+        cur_place_label = placement_labels.get(flag_cfg.get("placement", "above_buttons"), "Above buttons")
+        flag_placement_var = tk.StringVar(value=cur_place_label)
+        flag_placement_combo = ttk.Combobox(
+            flag_opts_row,
+            textvariable=flag_placement_var,
+            values=["Above buttons", "Above note header"],
+            width=18,
+            state="readonly",
+        )
+        flag_placement_combo.pack(side=tk.LEFT, padx=(0, 14))
+
+        ttk.Label(flag_opts_row, text="Color flag size:").pack(side=tk.LEFT, padx=(0, 5))
+        flag_size_var = tk.StringVar(value=str(flag_cfg.get("size", "10x10")))
+        flag_size_combo = ttk.Combobox(
+            flag_opts_row,
+            textvariable=flag_size_var,
+            values=["10x10", "12x12", "16x16"],
+            width=8,
+            state="readonly",
+        )
+        flag_size_combo.pack(side=tk.LEFT)
+
+        ttk.Label(prefs_frame, text="Palette hex codes (ordered leftmost to rightmost):").pack(anchor=tk.W, pady=(6, 4))
+        palette_grid = ttk.Frame(prefs_frame)
+        palette_grid.pack(anchor=tk.W, pady=(0, 6))
+
+        hex_entries = []
+        for idx, item in enumerate(flag_cfg.get("palette", [])):
+            cname = item.get("name", "")
+            chex = item.get("hex", "#000000")
+            col_group = idx // 10
+            row_in_col = idx % 10
+
+            sub = ttk.Frame(palette_grid)
+            sub.grid(row=row_in_col, column=col_group, sticky=tk.W, padx=(0, 18), pady=1)
+
+            sw = FlagHelper.create_swatch_canvas(sub, color_name=cname, size_str="12x12", cfg=flag_cfg, bg="#f0f0f0")
+            sw.pack(side=tk.LEFT, padx=(0, 4))
+
+            ttk.Label(sub, text=f"{cname}:", width=11).pack(side=tk.LEFT)
+            ent = ttk.Entry(sub, width=9)
+            ent.insert(0, chex)
+            ent.pack(side=tk.LEFT)
+            hex_entries.append((cname, chex, ent))
+
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+        ttk.Label(prefs_frame, text="Auto tags (one rule per line: source -> target)", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(
+            prefs_frame,
+            text="Automatically adds target tags when saving or ingesting notes (chains follow through, such as maryland -> usamd and usamd -> usa).",
+            font=("Helvetica", 9, "italic"),
+            wraplength=520,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(0, 4))
+
+        auto_tags_text = tk.Text(prefs_frame, height=5, width=48, wrap=tk.WORD)
+        auto_tags_text.insert("1.0", TagHelper.format_auto_tag_rules_text(TagHelper.load_auto_tags()))
+        auto_tags_text.pack(anchor=tk.W, pady=(0, 6))
+        attach_context_menu(auto_tags_text)
+
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+
+        install_frame = ttk.Frame(prefs_frame)
         install_frame.pack(anchor=tk.W, pady=5)
         ttk.Label(install_frame, text="Persistent 3-char ID (xxx):").pack(side=tk.LEFT, padx=(0, 5))
 
@@ -2112,18 +2469,105 @@ class NotriageApp(tk.Tk):
         install_entry.insert(0, get_or_create_install_id())
         install_entry.pack(side=tk.LEFT)
 
-        ttk.Separator(self.content_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
-        ttk.Label(self.content_frame, text="Private / Hush Notes", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+        hints_holder = {"widget": None}
+
+        def save_current_prefs():
+            parsed_rules, bad_lines = TagHelper.parse_auto_tag_rules_text(auto_tags_text.get("1.0", tk.END))
+            if bad_lines:
+                bad_preview = ", ".join(f"line {ln} ('{txt}')" for ln, txt in bad_lines[:4])
+                messagebox.showwarning(
+                    "Auto Tag Rule Format",
+                    f"Could not read {bad_preview}. Use 'source -> target' (one rule per line).",
+                    parent=self,
+                )
+                return
+
+            try:
+                new_dur = int(dur_entry.get().strip())
+            except ValueError:
+                new_dur = 300
+
+            try:
+                new_expand_lines = int(expand_entry.get().strip())
+                if new_expand_lines < 0:
+                    new_expand_lines = 25
+            except ValueError:
+                new_expand_lines = 25
+
+            chosen_link_style = link_style_var.get().strip().lower()
+            if chosen_link_style not in LinkHelper.VALID_STYLES:
+                chosen_link_style = "bold"
+            chosen_link_color = link_color_entry.get().strip() or "#1a5fb4"
+
+            new_xxx = set_install_id(install_entry.get())
+            install_entry.delete(0, tk.END)
+            install_entry.insert(0, new_xxx)
+
+            h_widget = hints_holder["widget"]
+            if h_widget is not None and h_widget.winfo_exists():
+                self.private_helper.set_hints(h_widget.get("1.0", tk.END).splitlines())
+
+            TagHelper.save_auto_tags(parsed_rules)
+
+            updated_palette = []
+            for cname, orig_hex, ent in hex_entries:
+                updated_palette.append({
+                    "name": cname,
+                    "hex": FlagHelper.normalize_hex(ent.get(), orig_hex),
+                })
+
+            updated_flag_cfg = {
+                "enabled": bool(flags_enabled_var.get()),
+                "placement": inv_placement_labels.get(flag_placement_var.get(), "above_buttons"),
+                "size": flag_size_var.get() if flag_size_var.get() in ("10x10", "12x12", "16x16") else "10x10",
+                "palette": updated_palette,
+                "tag_colors": dict(flag_cfg.get("tag_colors", {})),
+            }
+            FlagHelper.save_config(updated_flag_cfg)
+
+            updated_settings = {
+                "visual_feedback": feedback_var.get(),
+                "flash_duration": new_dur,
+                "inline_expand_lines": new_expand_lines,
+                "links_clickable": bool(links_clickable_var.get()),
+                "link_display_style": chosen_link_style,
+                "link_color": chosen_link_color,
+            }
+            save_settings(updated_settings)
+            messagebox.showinfo("Preferences Saved", "Your accessibility preferences have been saved successfully.")
+
+        ttk.Button(prefs_frame, text="Save Preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
+
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+        ttk.Label(prefs_frame, text="Note file management", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(
+            prefs_frame,
+            text="You can open a different notes file, or merge (nondestructively combine) existing note files. Please be safe, and back up your data first.",
+            font=("Helvetica", 9, "italic"),
+            wraplength=520,
+            justify=tk.LEFT,
+        ).pack(anchor=tk.W, pady=(0, 4))
+
+        active_path_display = getattr(self, "active_notes_file", None) or DATA_FILE
+        ttk.Label(prefs_frame, text=f"Active Storage File Path:\n{active_path_display}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=(0, 6))
+
+        file_ops_row = ttk.Frame(prefs_frame)
+        file_ops_row.pack(anchor=tk.W, pady=(0, 10))
+        ttk.Button(file_ops_row, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=True)).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(file_ops_row, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=True)).pack(side=tk.LEFT)
+
+        ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
+        ttk.Label(prefs_frame, text="Private / Hush Notes", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
         lock_status_text = (
             f"Unlocked ({self.private_helper.remaining_seconds()}s remaining)"
             if self.private_helper.is_unlocked()
             else "Locked (20-minute unlock window per entry)"
         )
-        lock_lbl = ttk.Label(self.content_frame, text=f"Status: {lock_status_text}", font=("Helvetica", 9, "italic"))
+        lock_lbl = ttk.Label(prefs_frame, text=f"Status: {lock_status_text}", font=("Helvetica", 9, "italic"))
         lock_lbl.pack(anchor=tk.W, pady=(0, 4))
 
-        priv_btn_row = ttk.Frame(self.content_frame)
+        priv_btn_row = ttk.Frame(prefs_frame)
         priv_btn_row.pack(anchor=tk.W, pady=(0, 6))
 
         def open_pw_setup():
@@ -2140,46 +2584,11 @@ class NotriageApp(tk.Tk):
         ttk.Button(priv_btn_row, text="Set / Change Password or PIN", command=open_pw_setup).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(priv_btn_row, text="Lock Now", command=lock_now_action).pack(side=tk.LEFT)
 
-        ttk.Label(self.content_frame, text="Password / PIN hints (one per line, stored in plain text):").pack(anchor=tk.W)
-        hints_text = tk.Text(self.content_frame, height=3, width=48, wrap=tk.WORD)
+        ttk.Label(prefs_frame, text="Password / PIN hints (one per line, stored in plain text):").pack(anchor=tk.W)
+        hints_text = tk.Text(prefs_frame, height=3, width=48, wrap=tk.WORD)
         hints_text.insert("1.0", "\n".join(self.private_helper.get_hints()))
         hints_text.pack(anchor=tk.W, pady=(2, 6))
-
-        def save_current_prefs():
-            try:
-                new_dur = int(dur_entry.get().strip())
-            except ValueError:
-                new_dur = 300
-
-            try:
-                new_expand_lines = int(expand_entry.get().strip())
-                if new_expand_lines < 0:
-                    new_expand_lines = 25
-            except ValueError:
-                new_expand_lines = 25
-
-            new_xxx = set_install_id(install_entry.get())
-            install_entry.delete(0, tk.END)
-            install_entry.insert(0, new_xxx)
-
-            self.private_helper.set_hints(hints_text.get("1.0", tk.END).splitlines())
-
-            updated_settings = {
-                "visual_feedback": feedback_var.get(),
-                "flash_duration": new_dur,
-                "inline_expand_lines": new_expand_lines,
-            }
-            save_settings(updated_settings)
-            messagebox.showinfo("Preferences Saved", "Your accessibility preferences have been saved successfully.")
-
-        ttk.Button(self.content_frame, text="Save Preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
-        active_path_display = getattr(self, "active_notes_file", None) or DATA_FILE
-        ttk.Label(self.content_frame, text=f"Active Storage File Path:\n{active_path_display}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=(10, 6))
-
-        file_ops_row = ttk.Frame(self.content_frame)
-        file_ops_row.pack(anchor=tk.W, pady=(0, 10))
-        ttk.Button(file_ops_row, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=True)).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(file_ops_row, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=True)).pack(side=tk.LEFT)
+        hints_holder["widget"] = hints_text
 
     def quit_app(self):
         if messagebox.askokcancel("Quit Notriage", "Are you sure you want to exit Notriage?"):

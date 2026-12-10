@@ -1,7 +1,12 @@
+# name=search_helper.py
 import difflib
 import tkinter as tk
 from tkinter import ttk
 from tkinter import messagebox
+
+from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
+
+PAGE_SIZE = 25
 
 
 class SearchHelper:
@@ -39,19 +44,15 @@ class SearchHelper:
             tok_sing = SearchHelper._singularize(tok)
             tag_sing = SearchHelper._singularize(t)
 
-            # 1. Exact match
             if tok == t:
                 best_score = max(best_score, 100.0)
-            # 2. Singular/plural equivalent (e.g., 'note' <-> 'notes', 'category' <-> 'categories')
             elif tok_sing == tag_sing:
                 best_score = max(best_score, 90.0)
-            # 3. Prefix or substring match (e.g., 'test' -> 'testing', 'testy')
             elif t.startswith(tok) or t.startswith(tok_sing):
                 best_score = max(best_score, 80.0)
             elif tok in t or (len(tok_sing) >= 3 and tok_sing in t):
                 best_score = max(best_score, 70.0)
             else:
-                # 4. Close-spelling wiggle room (e.g., 'torsty' <-> 'toasty')
                 ratio_raw = difflib.SequenceMatcher(None, tok, t).ratio()
                 ratio_sing = difflib.SequenceMatcher(None, tok_sing, tag_sing).ratio()
                 sim = max(ratio_raw, ratio_sing)
@@ -61,15 +62,52 @@ class SearchHelper:
         return best_score
 
     @staticmethod
+    def _build_category_entries(app_instance):
+        """Returns ordered list of dicts: {slug, base_label, count, menu_label}."""
+        selectable_cats = FlagHelper.get_selectable_categories()
+        counts = FlagHelper.load_category_counts(
+            notes_fallback=getattr(app_instance, "notes_data", []),
+            categories=selectable_cats,
+        )
+
+        entries = []
+        unset_cnt = int(counts.get(DEFAULT_CATEGORY_SLUG, 0))
+        entries.append({
+            "slug": DEFAULT_CATEGORY_SLUG,
+            "base_label": UNSET_CATEGORY_LABEL,
+            "count": unset_cnt,
+            "menu_label": FlagHelper.format_category_choice_label(UNSET_CATEGORY_LABEL, unset_cnt),
+        })
+
+        for c_item in selectable_cats:
+            slug = str(c_item.get("slug") or "").strip().lower()
+            base_lbl = str(c_item.get("label") or slug).strip()
+            cnt = int(counts.get(slug, 0))
+            entries.append({
+                "slug": slug,
+                "base_label": base_lbl,
+                "count": cnt,
+                "menu_label": FlagHelper.format_category_choice_label(base_lbl, cnt),
+            })
+
+        return entries
+
+    @staticmethod
     def show_search_page(app_instance, initial_mode="notes"):
         app_instance.clear_content()
         app_instance.load_data()
 
-        state = {"mode": initial_mode}
+        category_entries = SearchHelper._build_category_entries(app_instance)
+        state = {
+            "mode": initial_mode,
+            "category_slug": category_entries[0]["slug"] if category_entries else DEFAULT_CATEGORY_SLUG,
+            "category_base_label": category_entries[0]["base_label"] if category_entries else UNSET_CATEGORY_LABEL,
+        }
 
         title_labels = {
             "notes": "Search — Search Notes",
             "tags": "Search — Search Tags",
+            "category": "Search — Show Notes by Category",
         }
 
         header_label = ttk.Label(
@@ -79,11 +117,21 @@ class SearchHelper:
         )
         header_label.pack(anchor=tk.W, pady=(0, 6))
 
-        # Top mode switcher buttons: Search notes (default) | Search tags
         mode_bar = ttk.Frame(app_instance.content_frame)
         mode_bar.pack(anchor=tk.W, fill=tk.X, pady=(0, 6))
 
+        search_frame = ttk.Frame(app_instance.content_frame)
+        search_frame.pack(anchor=tk.N, fill=tk.X, pady=4)
+        query_lbl = ttk.Label(search_frame, text="Query:")
+        query_lbl.pack(side=tk.LEFT, padx=(0, 6))
+        search_entry = ttk.Entry(search_frame)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+        results_area = ttk.Frame(app_instance.content_frame)
+        results_area.pack(anchor=tk.N, fill=tk.BOTH, expand=True, pady=(4, 0))
+
         mode_buttons = {}
+        cat_menu_holder = {"button": None, "menu": None}
 
         def update_mode_button_styles():
             for key, btn in mode_buttons.items():
@@ -92,19 +140,122 @@ class SearchHelper:
                 else:
                     btn.config(relief=tk.RAISED, bg="#f0f0f0", font=("Helvetica", 9))
 
-        search_frame = ttk.Frame(app_instance.content_frame)
-        search_frame.pack(anchor=tk.N, fill=tk.X, pady=5)
-        ttk.Label(search_frame, text="Query:").pack(side=tk.LEFT, padx=(0, 5))
-        search_entry = ttk.Entry(search_frame)
-        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
-        search_entry.focus_set()
+        def populate_category_menu():
+            menu = cat_menu_holder["menu"]
+            if menu is None:
+                return
+            menu.delete(0, tk.END)
+            refreshed = SearchHelper._build_category_entries(app_instance)
+            for item in refreshed:
+                menu.add_command(
+                    label=item["menu_label"],
+                    command=lambda slug=item["slug"], blbl=item["base_label"]: select_category_and_search(slug, blbl),
+                )
 
-        results_area = ttk.Frame(app_instance.content_frame)
-        results_area.pack(anchor=tk.N, fill=tk.BOTH, expand=True, pady=(5, 0))
+        def select_category_and_search(slug, base_label):
+            state["mode"] = "category"
+            state["category_slug"] = slug
+            state["category_base_label"] = base_label
+            header_label.config(text=title_labels["category"])
+            update_mode_button_styles()
+            execute_search()
+
+        def open_category_popup(event=None):
+            btn = cat_menu_holder["button"]
+            menu = cat_menu_holder["menu"]
+            if btn is None or menu is None:
+                return
+            populate_category_menu()
+            btn.update_idletasks()
+            x_pos = btn.winfo_rootx()
+            y_pos = btn.winfo_rooty() + btn.winfo_height()
+            try:
+                menu.tk_popup(x_pos, y_pos)
+            finally:
+                menu.grab_release()
+            return "break"
 
         def execute_search():
             for widget in results_area.winfo_children():
                 widget.destroy()
+
+            if state["mode"] == "category":
+                target_slug = state["category_slug"]
+                chosen_label = state["category_base_label"]
+                matches = [
+                    n for n in app_instance.notes_data
+                    if isinstance(n, dict) and FlagHelper.normalize_note_category(n.get("category")) == target_slug
+                ]
+                if not matches:
+                    ttk.Label(results_area, text=f"No notes found in '{chosen_label}'.").pack(anchor=tk.W, pady=5)
+                    return
+
+                total_matches = len(matches)
+                page_state = {"offset": 0}
+
+                bottom_bar = ttk.Frame(results_area)
+                bottom_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+
+                export_btn = ttk.Button(bottom_bar, text="Export")
+                export_btn.pack(side=tk.LEFT)
+
+                next_btn = ttk.Button(bottom_bar, text="Next 25")
+                prev_btn = ttk.Button(bottom_bar, text="Previous 25")
+
+                canvas = tk.Canvas(results_area, highlightthickness=0)
+                scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
+                scroll_frame = ttk.Frame(canvas, padding=5)
+
+                scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+                canvas_win = canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+                canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
+                canvas.configure(yscrollcommand=scrollbar.set)
+
+                canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+                def do_export_category():
+                    from notriage import get_next_counter
+                    from export_helper import ExportHelper
+                    counter_str = get_next_counter()
+                    success, msg = ExportHelper.export_notes(matches, "category", target_slug, counter_str)
+                    if success:
+                        messagebox.showinfo("Export Successful", msg)
+                    else:
+                        messagebox.showerror("Export Failed", msg)
+
+                export_btn.config(command=do_export_category)
+
+                def render_page():
+                    for child in scroll_frame.winfo_children():
+                        child.destroy()
+
+                    start_idx = page_state["offset"]
+                    end_idx = min(total_matches, start_idx + PAGE_SIZE)
+                    batch = matches[start_idx:end_idx]
+
+                    for note in batch:
+                        app_instance.render_note_card(scroll_frame, note, refresh_callback=execute_search)
+
+                    next_btn.pack_forget()
+                    prev_btn.pack_forget()
+
+                    if end_idx < total_matches:
+                        next_btn.config(command=lambda: go_to_offset(end_idx))
+                        next_btn.pack(side=tk.RIGHT)
+
+                    if start_idx > 0:
+                        prev_btn.config(command=lambda: go_to_offset(max(0, start_idx - PAGE_SIZE)))
+                        prev_btn.pack(side=tk.RIGHT, padx=(0, 6))
+
+                    canvas.yview_moveto(0.0)
+
+                def go_to_offset(new_offset):
+                    page_state["offset"] = max(0, min(new_offset, max(0, total_matches - 1)))
+                    render_page()
+
+                render_page()
+                return
 
             query = search_entry.get().strip()
             if not query:
@@ -117,10 +268,12 @@ class SearchHelper:
                 return
 
             if state["mode"] == "tags":
+                flag_cfg = FlagHelper.load_config()
                 tag_counts = {}
                 for note in app_instance.notes_data:
                     for tag in note.get("tags", []):
-                        tag_counts[tag] = tag_counts.get(tag, 0) + 1
+                        if not FlagHelper.is_valid_flag_tag(tag, cfg=flag_cfg):
+                            tag_counts[tag] = tag_counts.get(tag, 0) + 1
 
                 if not tag_counts:
                     ttk.Label(results_area, text="No tags found in storage.").pack(anchor=tk.W, pady=5)
@@ -144,17 +297,15 @@ class SearchHelper:
                     font=("Helvetica", 10, "bold"),
                 ).pack(anchor=tk.W, pady=(0, 6))
 
-                scroll_frame = app_instance.create_scrollable_card_container_in(results_area) if hasattr(app_instance, "create_scrollable_card_container_in") else None
-                if scroll_frame is None:
-                    canvas = tk.Canvas(results_area, highlightthickness=0)
-                    scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
-                    scroll_frame = ttk.Frame(canvas, padding=5)
-                    scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-                    canvas_win = canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-                    canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
-                    canvas.configure(yscrollcommand=scrollbar.set)
-                    canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-                    scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+                canvas = tk.Canvas(results_area, highlightthickness=0)
+                scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
+                scroll_frame = ttk.Frame(canvas, padding=5)
+                scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+                canvas_win = canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+                canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
+                canvas.configure(yscrollcommand=scrollbar.set)
+                canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
                 grid_container = ttk.Frame(scroll_frame)
                 grid_container.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
@@ -174,7 +325,6 @@ class SearchHelper:
                     grid_container.columnconfigure(c, weight=1)
                 return
 
-            # Default mode: 'notes' (searches date, title, tags, and content)
             tokens = query.lower().split()
             matches = []
 
@@ -194,22 +344,8 @@ class SearchHelper:
                 ttk.Label(results_area, text="No matching notes found.").pack(anchor=tk.W, pady=5)
                 return
 
-            canvas = tk.Canvas(results_area, highlightthickness=0)
-            scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
-            scroll_frame = ttk.Frame(canvas, padding=5)
-
-            scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-            canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
-            canvas.configure(yscrollcommand=scrollbar.set)
-
-            canvas.pack(side="left", fill="both", expand=True)
-            scrollbar.pack(side="right", fill="y")
-
-            ttk.Label(
-                scroll_frame,
-                text=f"Found {len(matches)} matching note(s):",
-                font=("Helvetica", 10, "bold"),
-            ).pack(anchor=tk.W, pady=(0, 5))
+            bottom_bar = ttk.Frame(results_area)
+            bottom_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
 
             def do_export_search():
                 from notriage import get_next_counter
@@ -222,7 +358,25 @@ class SearchHelper:
                 else:
                     messagebox.showerror("Export Failed", msg)
 
-            ttk.Button(scroll_frame, text="Export these notes", command=do_export_search).pack(anchor=tk.W, pady=(0, 10))
+            ttk.Button(bottom_bar, text="Export", command=do_export_search).pack(side=tk.LEFT)
+
+            canvas = tk.Canvas(results_area, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
+            scroll_frame = ttk.Frame(canvas, padding=5)
+
+            scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas_win = canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+            canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
+            canvas.configure(yscrollcommand=scrollbar.set)
+
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+            ttk.Label(
+                scroll_frame,
+                text=f"Found {len(matches)} matching note(s):",
+                font=("Helvetica", 10, "bold"),
+            ).pack(anchor=tk.W, pady=(0, 5))
 
             for score, note in matches:
                 app_instance.render_note_card(scroll_frame, note, refresh_callback=execute_search)
@@ -231,29 +385,63 @@ class SearchHelper:
             state["mode"] = new_mode
             header_label.config(text=title_labels.get(new_mode, "Search"))
             update_mode_button_styles()
-            if search_entry.get().strip():
+            for widget in results_area.winfo_children():
+                widget.destroy()
+
+            if new_mode == "category":
+                search_frame.pack_forget()
                 execute_search()
             else:
-                for widget in results_area.winfo_children():
-                    widget.destroy()
+                if not search_frame.winfo_manager():
+                    search_frame.pack(anchor=tk.N, fill=tk.X, pady=4, before=results_area)
+                query_lbl.config(text="Query:")
+                search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+                btn_search.pack(side=tk.RIGHT)
+                search_entry.focus_set()
+                if search_entry.get().strip():
+                    execute_search()
 
-        mode_specs = [
-            ("notes", "Search notes"),
-            ("tags", "Search tags"),
-        ]
-        for key, label in mode_specs:
-            btn = tk.Button(
-                mode_bar,
-                text=label,
-                padx=10,
-                pady=2,
-                command=lambda k=key: switch_mode(k),
-            )
-            btn.pack(side=tk.LEFT, padx=(0, 6))
-            mode_buttons[key] = btn
+        btn_notes = tk.Button(
+            mode_bar,
+            text="Search notes",
+            padx=10,
+            pady=2,
+            command=lambda: switch_mode("notes"),
+        )
+        btn_notes.pack(side=tk.LEFT, padx=(0, 6))
+        mode_buttons["notes"] = btn_notes
+
+        btn_tags = tk.Button(
+            mode_bar,
+            text="Search tags",
+            padx=10,
+            pady=2,
+            command=lambda: switch_mode("tags"),
+        )
+        btn_tags.pack(side=tk.LEFT, padx=(0, 6))
+        mode_buttons["tags"] = btn_tags
+
+        cat_menu = tk.Menu(mode_bar, tearoff=0)
+        cat_btn = tk.Button(
+            mode_bar,
+            text="Show notes by category",
+            padx=10,
+            pady=2,
+            command=open_category_popup,
+        )
+        cat_btn.pack(side=tk.LEFT, padx=(0, 6))
+        mode_buttons["category"] = cat_btn
+        cat_menu_holder["button"] = cat_btn
+        cat_menu_holder["menu"] = cat_menu
+        populate_category_menu()
 
         update_mode_button_styles()
 
         btn_search = ttk.Button(search_frame, text="Search", command=execute_search)
         btn_search.pack(side=tk.RIGHT)
         search_entry.bind("<Return>", lambda event: execute_search())
+
+        if state["mode"] == "category":
+            switch_mode("category")
+        else:
+            search_entry.focus_set()
