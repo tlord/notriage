@@ -2,7 +2,7 @@
 #!/usr/bin/env bash
 # Header Prefatory Block
 # Base Name: notriage
-# Version: 0.0.3 (aae)
+# Version: 0.0.4 (aaf)
 # Functional Summary: Python/Tkinter GUI application for ingesting, categorizing, search-indexing, and browsing unstructured plain-text notes.
 # Note: As of this note (but subject to possible change), notes are stored in:
 # /home/your_username/.config/notriage/notes.yaml
@@ -74,7 +74,7 @@ sys.path.insert(0, os.path.join(PROJECT_ROOT, "n3_helpers"))
 
 from splash_helper import SplashHelper
 from export_helper import ExportHelper
-from edit_helper import EditHelper
+from edit_helper import EditHelper, select_all_in_widget
 from recent_helper import RecentHelper
 from info_helper import InfoHelper
 from date_helper import normalize_date
@@ -87,8 +87,8 @@ from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
 
 
 APP_NAME = "Notriage"
-APP_VERSION = "0.0.3"
-APP_COUNTER = "aae"
+APP_VERSION = "0.0.4"
+APP_COUNTER = "aaf"
 CONFIG_DIR = os.path.expanduser("~/.config/notriage")
 DATA_FILE = os.path.join(CONFIG_DIR, "notes.yaml")
 LOG_DIR = os.path.join(CONFIG_DIR, "logs")
@@ -523,7 +523,7 @@ def expand_shorthand(text):
 
 
 def attach_context_menu(widget):
-    """Adds a right-click context menu, keyboard undo/redo wiring, and visual flash feedback."""
+    """Adds a right-click context menu, keyboard selection/undo/redo wiring, and visual flash feedback."""
     menu = tk.Menu(widget, tearoff=0)
 
     def do_cut():
@@ -549,6 +549,8 @@ def attach_context_menu(widget):
             menu.grab_release()
 
     widget.bind("<Button-3>", show_popup)
+    widget.bind("<Control-a>", lambda e, w=widget: select_all_in_widget(w))
+    widget.bind("<Control-A>", lambda e, w=widget: select_all_in_widget(w))
 
     if isinstance(widget, tk.Text):
         widget.bind("<Control-z>", lambda e: (widget.edit_undo(), "break")[1])
@@ -575,6 +577,15 @@ def flash_widget(widget):
         widget.after(duration, lambda: widget.config(background=old_bg))
     except Exception:
         pass
+
+
+def format_approx_line_count(line_count):
+    """Formats visual line count for 'Expand here (~XX total lines)' button text."""
+    n = max(1, int(line_count))
+    if n >= 1000:
+        k_val = int(round(n / 1000.0))
+        return f"~{max(1, k_val)}k"
+    return f"~{n}"
 
 
 def parse_date_string(date_str):
@@ -1157,13 +1168,13 @@ class NotriageApp(tk.Tk):
         main_container = ttk.Frame(self, padding=10)
         main_container.pack(fill=tk.BOTH, expand=True)
 
-        nav_frame = ttk.Frame(main_container, padding=8)
-        nav_frame.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+        nav_frame = ttk.Frame(main_container, padding=(0, 0, 10, 0))
+        nav_frame.pack(side=tk.LEFT, fill=tk.Y)
 
         right_pane = ttk.Frame(main_container)
         right_pane.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
 
-        self.content_frame = ttk.Frame(right_pane, padding=5)
+        self.content_frame = ttk.Frame(right_pane, padding=0)
         self.content_frame.pack(fill=tk.BOTH, expand=True)
 
         menu_items = [
@@ -1184,7 +1195,7 @@ class NotriageApp(tk.Tk):
                     return
             cmd()
 
-        ttk.Label(nav_frame, text="Main menu", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
+        ttk.Label(nav_frame, text="Main menu", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 6))
 
         for text, cmd in menu_items:
             ttk.Button(nav_frame, text=text, style="Sidebar.TButton", command=lambda c=cmd: invoke_menu_cmd(c)).pack(fill=tk.X, pady=2)
@@ -1559,6 +1570,7 @@ class NotriageApp(tk.Tk):
         display_content = expand_shorthand(raw_body) if self.expand_shorthand_var.get() else raw_body
         expanded_state = {"expanded": False}
         long_note_state = {"is_long": False}
+        total_lines_state = {"count": 1}
         expand_btn_ref = {"btn": None}
 
         try:
@@ -1615,7 +1627,10 @@ class NotriageApp(tk.Tk):
                 else:
                     hi = mid - 1
             trimmed = text_str[:best].rstrip()
-            return trimmed if trimmed else text_str[:best]
+            base_part = trimmed if trimmed else text_str[:best]
+            if not base_part.endswith("..."):
+                return f"{base_part} ..."
+            return base_part
 
         def refresh_card_body_content():
             if not body_text.winfo_exists():
@@ -1642,6 +1657,7 @@ class NotriageApp(tk.Tk):
             )
 
             total_visual_lines = count_visual_lines(display_content)
+            total_lines_state["count"] = total_visual_lines
             is_long = total_visual_lines > 10
             long_note_state["is_long"] = is_long
 
@@ -1681,7 +1697,10 @@ class NotriageApp(tk.Tk):
                 if is_long:
                     if not btn_w.winfo_manager():
                         btn_w.pack(side=tk.LEFT, padx=(0, 5))
-                    btn_w.config(text="Collapse" if expanded_state["expanded"] else "Expand here")
+                    approx_str = format_approx_line_count(total_lines_state["count"])
+                    btn_w.config(
+                        text="Collapse" if expanded_state["expanded"] else f"Expand here ({approx_str} total lines)"
+                    )
                 elif btn_w.winfo_manager():
                     btn_w.pack_forget()
 
@@ -1712,14 +1731,22 @@ class NotriageApp(tk.Tk):
             refresh_card_body_content()
             card.update_idletasks()
 
-        expand_btn = tk.Button(btn_frame, text="Expand here", font=("Helvetica", 9), padx=8, pady=2, command=toggle_expand_here)
+        initial_approx = format_approx_line_count(total_lines_state["count"])
+        expand_btn = tk.Button(
+            btn_frame,
+            text=f"Expand here ({initial_approx} total lines)",
+            font=("Helvetica", 9),
+            padx=8,
+            pady=2,
+            command=toggle_expand_here,
+        )
         expand_btn_ref["btn"] = expand_btn
         if long_note_state["is_long"]:
             expand_btn.pack(side=tk.LEFT, padx=(0, 5))
 
         tk.Button(
             btn_frame,
-            text="[Edit or Delete]",
+            text="Edit or delete",
             font=("Helvetica", 9),
             padx=8,
             pady=2,
@@ -1740,7 +1767,7 @@ class NotriageApp(tk.Tk):
                 return
 
         self.clear_content()
-        ttk.Label(self.content_frame, text="Add a note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Add a note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 6))
 
         form_frame = ttk.Frame(self.content_frame)
         form_frame.pack(fill=tk.BOTH, expand=True, pady=5)
@@ -2113,7 +2140,7 @@ class NotriageApp(tk.Tk):
 
     def show_ingest_page(self):
         self.clear_content()
-        ttk.Label(self.content_frame, text="Ingest file", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Ingest file", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 6))
         ttk.Label(self.content_frame, text="Select a plain-text or markdown file containing notes separated by '$$$' or '///'.", wraplength=500).pack(anchor=tk.W, pady=(0, 10))
         status_lbl = ttk.Label(self.content_frame, text="", font=("Helvetica", 10, "italic"))
 
@@ -2136,7 +2163,7 @@ class NotriageApp(tk.Tk):
         tag_colors = flag_cfg.get("tag_colors", {})
         flags_enabled = bool(flag_cfg.get("enabled", True))
 
-        ttk.Label(self.content_frame, text="Browse tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 2))
+        ttk.Label(self.content_frame, text="Browse tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 6))
 
         tag_counts = {}
         for note in self.notes_data:
@@ -2289,7 +2316,7 @@ class NotriageApp(tk.Tk):
         self.clear_content()
 
         header_row = ttk.Frame(self.content_frame)
-        header_row.pack(fill=tk.X, pady=(0, 5))
+        header_row.pack(fill=tk.X, pady=(0, 6))
 
         ttk.Label(
             header_row,
@@ -2339,7 +2366,7 @@ class NotriageApp(tk.Tk):
     def show_random_note(self):
         self.clear_content()
         self.load_data()
-        ttk.Label(self.content_frame, text="Random note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Random note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 6))
         if not self.notes_data:
             ttk.Label(self.content_frame, text="Storage pool is currently empty.").pack(anchor=tk.W)
             return
@@ -2643,5 +2670,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-### updated approx UTC: 2026-12-10, 21:09 (Texas time: 2026-12-10, 03:09 PM)

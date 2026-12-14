@@ -11,6 +11,25 @@ from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
 AUTOSAVE_INTERVAL_MS = 45000
 
 
+def select_all_in_widget(widget):
+    """Selects all text in a Text or Entry widget and stops default propagation."""
+    try:
+        if isinstance(widget, tk.Text):
+            widget.focus_set()
+            widget.tag_add("sel", "1.0", "end-1c")
+            widget.mark_set(tk.INSERT, tk.END)
+            widget.see(tk.INSERT)
+            return "break"
+        if isinstance(widget, (tk.Entry, ttk.Entry)):
+            widget.focus_set()
+            widget.select_range(0, tk.END)
+            widget.icursor(tk.END)
+            return "break"
+    except Exception:
+        pass
+    return None
+
+
 def attach_context_menu(widget):
     menu = tk.Menu(widget, tearoff=0)
     menu.add_command(label="Cut", command=lambda: (widget.event_generate("<<Cut>>"), flash_widget(widget)))
@@ -25,6 +44,8 @@ def attach_context_menu(widget):
             menu.grab_release()
 
     widget.bind("<Button-3>", show_popup)
+    widget.bind("<Control-a>", lambda e, w=widget: select_all_in_widget(w))
+    widget.bind("<Control-A>", lambda e, w=widget: select_all_in_widget(w))
 
     if isinstance(widget, tk.Text):
         widget.bind("<Control-z>", lambda e: (widget.edit_undo(), "break")[1])
@@ -153,10 +174,8 @@ class EditHelper:
         content_text.insert("1.0", initial_content)
         content_text.grid(row=4, column=1, sticky=tk.NSEW, pady=3)
 
-        attach_context_menu(date_entry)
-        attach_context_menu(tags_entry)
-        attach_context_menu(title_entry)
-        attach_context_menu(content_text)
+        for w in (date_entry, tags_entry, title_entry, content_text):
+            attach_context_menu(w)
 
         form_frame.columnconfigure(1, weight=1)
         form_frame.rowconfigure(4, weight=1)
@@ -319,6 +338,28 @@ class EditHelper:
                 cleanup_and_destroy()
             return True
 
+        def _has_shift(event):
+            return bool(getattr(event, "state", 0) & 0x0001)
+
+        def on_ctrl_s(event):
+            if _has_shift(event):
+                perform_save(close_window=True)
+            else:
+                perform_save(close_window=False)
+            return "break"
+
+        def on_ctrl_shift_s(event):
+            perform_save(close_window=True)
+            return "break"
+
+        for seq in ("<Control-Shift-S>", "<Control-Shift-s>"):
+            top.bind(seq, on_ctrl_shift_s)
+            content_text.bind(seq, on_ctrl_shift_s)
+
+        for seq in ("<Control-s>", "<Control-S>"):
+            top.bind(seq, on_ctrl_s)
+            content_text.bind(seq, on_ctrl_s)
+
         def cleanup_and_destroy():
             is_closing["closing"] = True
             if autosave_timer_id["id"] is not None:
@@ -407,6 +448,3 @@ class EditHelper:
         ttk.Button(btn_frame, text="Save and keep editing", command=lambda: perform_save(close_window=False)).pack(side=tk.RIGHT)
 
         autosave_timer_id["id"] = top.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
-
-
-### updated approx. UTC: 2026-12-10, 21:15 (Texas time: 2026-12-10, 03:15 PM)
