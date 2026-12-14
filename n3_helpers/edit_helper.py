@@ -1,5 +1,6 @@
 # name=edit_helper.py
 import os
+import re
 import tkinter as tk
 from tkinter import ttk, messagebox
 import datetime
@@ -9,6 +10,12 @@ from tag_helper import TagHelper
 from flag_helper import FlagHelper, DEFAULT_CATEGORY_SLUG, UNSET_CATEGORY_LABEL
 
 AUTOSAVE_INTERVAL_MS = 45000
+
+
+def _clean_disposition(raw_val):
+    if raw_val is None:
+        return ""
+    return re.sub(r"\s+", " ", str(raw_val)).strip()
 
 
 def select_all_in_widget(widget):
@@ -125,8 +132,8 @@ class EditHelper:
 
         top = tk.Toplevel(parent)
         top.title(f"Edit note — {note.get('id', '')}")
-        top.geometry("650x550")
-        top.minsize(550, 450)
+        top.geometry("650x580")
+        top.minsize(550, 480)
 
         header_frame = ttk.Frame(top, padding=(10, 6))
         header_frame.pack(fill=tk.X)
@@ -168,17 +175,22 @@ class EditHelper:
             title_entry.insert(0, raw_title)
         title_entry.grid(row=3, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(form_frame, text="Note").grid(row=4, column=0, sticky=tk.NW, padx=label_pad_x, pady=3)
+        ttk.Label(form_frame, text="Disposition").grid(row=4, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
+        disposition_entry = ttk.Entry(form_frame)
+        disposition_entry.insert(0, _clean_disposition(note.get("disposition")))
+        disposition_entry.grid(row=4, column=1, sticky=tk.EW, pady=3)
+
+        ttk.Label(form_frame, text="Note").grid(row=5, column=0, sticky=tk.NW, padx=label_pad_x, pady=3)
 
         content_text = tk.Text(form_frame, wrap=tk.WORD, height=14, undo=True)
         content_text.insert("1.0", initial_content)
-        content_text.grid(row=4, column=1, sticky=tk.NSEW, pady=3)
+        content_text.grid(row=5, column=1, sticky=tk.NSEW, pady=3)
 
-        for w in (date_entry, tags_entry, title_entry, content_text):
+        for w in (date_entry, tags_entry, title_entry, disposition_entry, content_text):
             attach_context_menu(w)
 
         form_frame.columnconfigure(1, weight=1)
-        form_frame.rowconfigure(4, weight=1)
+        form_frame.rowconfigure(5, weight=1)
 
         has_unsaved_changes = {"modified": False}
         autosave_var = tk.BooleanVar(value=True)
@@ -188,7 +200,7 @@ class EditHelper:
         is_closing = {"closing": False}
 
         status_label = ttk.Label(form_frame, text="", font=("Helvetica", 9, "italic"), foreground="#555555")
-        status_label.grid(row=5, column=1, sticky=tk.W, pady=(4, 0))
+        status_label.grid(row=6, column=1, sticky=tk.W, pady=(4, 0))
 
         def format_saved_message(raw_title_str):
             cleaned = (raw_title_str or "").strip()
@@ -254,6 +266,7 @@ class EditHelper:
         tags_entry.bind("<Key>", mark_modified)
         category_combo.bind("<<ComboboxSelected>>", mark_modified)
         title_entry.bind("<Key>", mark_modified)
+        disposition_entry.bind("<Key>", mark_modified)
         content_text.bind("<Key>", mark_modified)
 
         def perform_save(close_window=True, silent_empty=False, is_autosave=False):
@@ -262,6 +275,7 @@ class EditHelper:
             new_tags_raw = tags_entry.get().strip()
             new_cat_slug = cat_label_to_slug.get(category_var.get(), DEFAULT_CATEGORY_SLUG)
             new_title = title_entry.get().strip()
+            new_disposition = _clean_disposition(disposition_entry.get())
             new_content = content_text.get("1.0", tk.END).strip()
 
             if not new_content:
@@ -314,6 +328,10 @@ class EditHelper:
             note["tags"] = tags_list
             note["primary_tag"] = tags_list[0]
             note["title"] = new_title or "(No title provided)"
+            if new_disposition:
+                note["disposition"] = new_disposition
+            else:
+                note.pop("disposition", None)
             note["content"] = new_content
             if now_has_protected:
                 note["_plain_content"] = new_content

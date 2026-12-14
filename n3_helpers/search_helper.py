@@ -371,6 +371,7 @@ class SearchHelper:
                     f"{note.get('date', '')} "
                     f"{note.get('title', '')} "
                     f"{' '.join(note.get('tags', []))} "
+                    f"{note.get('disposition', '')} "
                     f"{note.get('content', '')}"
                 ).lower()
                 score = sum(1 for token in tokens if token in full_text)

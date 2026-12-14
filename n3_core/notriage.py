@@ -110,6 +110,14 @@ FILE_HEADER_COMMENT = """# This file contains notes formatted for the notetaking
 """
 
 
+def normalize_disposition(raw_val):
+    """Normalizes disposition text to a single-line trimmed string, or '' when blank."""
+    if raw_val is None:
+        return ""
+    collapsed = re.sub(r"\s+", " ", str(raw_val)).strip()
+    return collapsed
+
+
 def normalize_host7(raw_host=None):
     host_source = raw_host if raw_host is not None else socket.gethostname()
     short_host = str(host_source or "").split(".")[0].strip().lower()
@@ -228,7 +236,12 @@ def _order_note_for_yaml(note):
     if not isinstance(note, dict):
         return note
     ordered = {}
-    for key in ("title", "date", "created_at", "category", "tags", "content", "id"):
+    disp_val = normalize_disposition(note.get("disposition"))
+    for key in ("title", "date", "created_at", "category", "tags", "disposition", "content", "id"):
+        if key == "disposition":
+            if disp_val:
+                ordered[key] = disp_val
+            continue
         if key in note:
             if key == "created_at":
                 ordered[key] = _format_ordinal_unix_stamp(note[key])
@@ -1023,6 +1036,8 @@ class NotriageApp(tk.Tk):
                     note["primary_tag"] = tags[0] if tags else "sort"
                 if "category" not in note:
                     note["category"] = DEFAULT_CATEGORY_SLUG
+                if "disposition" in note:
+                    note["disposition"] = normalize_disposition(note.get("disposition"))
                 if self.private_helper.has_protected_tag(note) and not note.get("content"):
                     note["content"] = LOCKED_CONTENT_PLACEHOLDER
 
@@ -1059,6 +1074,8 @@ class NotriageApp(tk.Tk):
             if isinstance(note, dict):
                 if "category" not in note:
                     note["category"] = DEFAULT_CATEGORY_SLUG
+                if "disposition" in note:
+                    note["disposition"] = normalize_disposition(note.get("disposition"))
                 if self.private_helper.has_protected_tag(note) and not note.get("content"):
                     note["content"] = LOCKED_CONTENT_PLACEHOLDER
 
@@ -1343,6 +1360,7 @@ class NotriageApp(tk.Tk):
         top.geometry("750x550")
 
         display_content = expand_shorthand(body_source) if self.expand_shorthand_var.get() else body_source
+        disp_val = normalize_disposition(note.get("disposition"))
 
         top_bar = ttk.Frame(top, padding=8)
         top_bar.pack(side=tk.TOP, fill=tk.X)
@@ -1363,10 +1381,19 @@ class NotriageApp(tk.Tk):
 
         txt = tk.Text(top, wrap=tk.WORD, padx=10, pady=10)
         txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
-        txt.insert(tk.END, prefix_header + display_content)
+        txt.insert(tk.END, prefix_header)
+
+        if disp_val:
+            disp_box = self._render_disposition_row(txt, disp_val)
+            if disp_box is not None:
+                disp_box.pack_forget()
+                txt.window_create(tk.END, window=disp_box, pady=2)
+                txt.insert(tk.END, "\n\n")
+
+        body_start_index = txt.index("end-1c")
+        txt.insert(tk.END, display_content)
 
         settings = load_settings()
-        body_start_index = f"1.0 + {len(prefix_header)} chars"
         LinkHelper.apply_links_to_text_widget(
             txt,
             display_content,
@@ -1381,6 +1408,138 @@ class NotriageApp(tk.Tk):
         txt.bind("<Key>", lambda e: "break" if e.keysym not in ("Control_L", "Control_R", "c", "C", "x", "X", "z", "Z", "Insert") else None)
 
         attach_context_menu(txt)
+
+
+
+        # display_content = expand_shorthand(body_source) if self.expand_shorthand_var.get() else body_source
+        # disp_val = normalize_disposition(note.get("disposition"))
+        # disp_line = f"[Disposition: {disp_val}]\n\n" if disp_val else ""
+        #
+        # top_bar = ttk.Frame(top, padding=8)
+        # top_bar.pack(side=tk.TOP, fill=tk.X)
+        # ttk.Label(top_bar, text=f"ID: {note['id']}", font=("Helvetica", 9, "bold")).pack(side=tk.LEFT)
+        #
+        # def open_edit_or_delete():
+        #     self.active_note_windows.pop(note_id, None)
+        #     top.destroy()
+        #     self.open_note_editor(note, refresh_callback=refresh_callback)
+        #
+        # ttk.Button(top_bar, text="Edit or delete", command=open_edit_or_delete).pack(side=tk.RIGHT)
+        #
+        # prefix_header = (
+        #     f"Date: {note['date']}\nTitle: {note.get('title', '(No title provided)')}\nTags: {', '.join(note.get('tags', []))}\n"
+        #     + "=" * 60
+        #     + "\n\n"
+        # )
+        #
+        # txt = tk.Text(top, wrap=tk.WORD, padx=10, pady=10)
+        # txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        # txt.insert(tk.END, prefix_header + disp_line + display_content)
+        #
+        # if disp_val:
+        #     disp_start = f"1.0 + {len(prefix_header)} chars"
+        #     disp_end = f"{disp_start} + {len(f'[Disposition: {disp_val}]')} chars"
+        #     txt.tag_configure("viewer_disp_bold", font=("Helvetica", 9, "bold"))
+        #     txt.tag_add("viewer_disp_bold", f"{disp_start} + 1 chars", f"{disp_start} + {1 + len('Disposition')} chars")
+        #     txt.tag_add("notriage_disp_line", disp_start, disp_end)
+        #
+        # settings = load_settings()
+        # body_start_index = f"1.0 + {len(prefix_header) + len(disp_line)} chars"
+        # LinkHelper.apply_links_to_text_widget(
+        #     txt,
+        #     display_content,
+        #     clickable=bool(settings.get("links_clickable", True)),
+        #     style_mode=settings.get("link_display_style", "bold"),
+        #     link_color=settings.get("link_color", "#1a5fb4"),
+        #     start_index=body_start_index,
+        #     parent=top,
+        # )
+        #
+        # txt.config(state=tk.NORMAL)
+        # txt.bind("<Key>", lambda e: "break" if e.keysym not in ("Control_L", "Control_R", "c", "C", "x", "X", "z", "Z", "Insert") else None)
+        #
+        # attach_context_menu(txt)
+
+    def _render_disposition_row(self, parent_card, disposition_text):
+        clean_disp = normalize_disposition(disposition_text)
+        if not clean_disp:
+            return None
+
+        box_bg = "#f5f7fa"
+        border_col = "#c5cedb"
+
+        box = tk.Frame(
+            parent_card,
+            bg=box_bg,
+            highlightbackground=border_col,
+            highlightcolor=border_col,
+            highlightthickness=1,
+            bd=0,
+            padx=6,
+            pady=3,
+        )
+        box.pack(anchor=tk.W, pady=(2, 5))
+
+        tk.Label(
+            box,
+            text="[",
+            bg=box_bg,
+            fg="#111111",
+            font=("Helvetica", 9),
+        ).pack(side=tk.LEFT)
+
+        tk.Label(
+            box,
+            text="Disposition",
+            bg=box_bg,
+            fg="#111111",
+            font=("Helvetica", 9, "bold"),
+        ).pack(side=tk.LEFT)
+
+        tk.Label(
+            box,
+            text=f": {clean_disp}]",
+            bg=box_bg,
+            fg="#111111",
+            font=("Helvetica", 9),
+        ).pack(side=tk.LEFT)
+
+        return box
+
+
+    # def _render_disposition_row(self, parent_card, disposition_text):
+    #     clean_disp = normalize_disposition(disposition_text)
+    #     if not clean_disp:
+    #         return None
+    #
+    #     row = tk.Frame(parent_card, bg="#ffffff")
+    #     row.pack(anchor=tk.W, fill=tk.X, pady=(0, 4))
+    #
+    #     tk.Label(
+    #         row,
+    #         text="[",
+    #         bg="#ffffff",
+    #         fg="#111111",
+    #         font=("Helvetica", 9),
+    #     ).pack(side=tk.LEFT)
+    #
+    #     tk.Label(
+    #         row,
+    #         text="Disposition",
+    #         bg="#ffffff",
+    #         fg="#111111",
+    #         font=("Helvetica", 9, "bold"),
+    #     ).pack(side=tk.LEFT)
+    #
+    #     tk.Label(
+    #         row,
+    #         text=f": {clean_disp}]",
+    #         bg="#ffffff",
+    #         fg="#111111",
+    #         font=("Helvetica", 9),
+    #     ).pack(side=tk.LEFT)
+    #
+    #     return row
 
     def _confirm_tag_navigation_if_editing(self):
         if not callable(self._add_note_leave_guard):
@@ -1558,6 +1717,7 @@ class NotriageApp(tk.Tk):
         ttk.Label(card, text=header_str, style="CardHeader.TLabel").pack(anchor=tk.W, pady=(0, 2))
 
         self._render_clickable_note_tags(card, note, flag_cfg=flag_cfg)
+        self._render_disposition_row(card, note.get("disposition"))
 
         if is_protected and not self.private_helper.is_unlocked():
             raw_body = LOCKED_CONTENT_PLACEHOLDER
@@ -2670,3 +2830,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
