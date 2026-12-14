@@ -43,14 +43,14 @@ DEFAULT_PALETTE = [
 DEFAULT_CATEGORIES = [
     {
         "slug": "burning",
-        "label": "Urgent & high-priority",
+        "label": "Urgent / high-priority",
         "color": "red",
         "reserved": False,
         "suggested_tags": ["urgent", "priority", "todo", "today", "deadline"],
     },
     {
         "slug": "journal",
-        "label": "Ideas & journaling",
+        "label": "Ideas & journals",
         "color": "gold",
         "reserved": False,
         "suggested_tags": ["journal", "idea", "ideas", "reflection", "thoughts"],
@@ -169,6 +169,11 @@ DEFAULT_CATEGORIES = [
     },
 ]
 
+LEGACY_LABEL_UPDATES = {
+    "Urgent & high-priority": "Urgent / high-priority",
+    "Ideas & journaling": "Ideas & journals",
+}
+
 HEX_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -214,6 +219,7 @@ class FlagHelper:
 
         out = []
         seen = set()
+        needs_resave = False
         for entry in raw_list:
             if not isinstance(entry, dict):
                 continue
@@ -221,6 +227,9 @@ class FlagHelper:
             if not slug or slug == DEFAULT_CATEGORY_SLUG or slug in seen:
                 continue
             label = str(entry.get("label") or entry.get("name") or slug).strip()
+            if label in LEGACY_LABEL_UPDATES:
+                label = LEGACY_LABEL_UPDATES[label]
+                needs_resave = True
             color = str(entry.get("color") or "").strip().lower()
             reserved = bool(entry.get("reserved", False))
             raw_tags = entry.get("suggested_tags")
@@ -234,7 +243,11 @@ class FlagHelper:
             })
             seen.add(slug)
 
-        return out if out else defaults
+        if not out:
+            return defaults
+        if needs_resave:
+            cls.save_categories(out)
+        return out
 
     @classmethod
     def save_categories(cls, categories_list):
@@ -348,15 +361,15 @@ class FlagHelper:
 
     @classmethod
     def format_category_choice_label(cls, label, count=None):
-        """Formats category menu items consistently."""
+        """Formats category menu items cleanly without a redundant 'Category:' prefix."""
         clean_label = str(label or "").strip() or UNSET_CATEGORY_LABEL
         if count is None:
-            return f"Category: {clean_label}"
+            return clean_label
         try:
             cnt_int = max(0, int(count))
         except Exception:
             cnt_int = 0
-        return f"Category: {clean_label} ({cnt_int:,})"
+        return f"{clean_label} ({cnt_int:,})"
 
     @classmethod
     def get_selectable_categories(cls, categories=None, include_reserved=False):
@@ -400,6 +413,8 @@ class FlagHelper:
             "(unset)",
         ):
             return DEFAULT_CATEGORY_SLUG
+        if val in LEGACY_LABEL_UPDATES:
+            val = LEGACY_LABEL_UPDATES[val]
         by_label = cls.get_category_by_label(val, categories=categories)
         if by_label:
             return str(by_label["slug"]).strip().lower()
@@ -669,7 +684,7 @@ class FlagHelper:
         hex_map = cls.palette_hex_map(cfg)
 
         dlg = tk.Toplevel(win)
-        dlg.title(f"Color Flag — {t_norm}")
+        dlg.title(f"Color flag — {t_norm}")
         dlg.transient(win)
         dlg.grab_set()
         dlg.resizable(False, False)
@@ -725,3 +740,6 @@ class FlagHelper:
         py = win.winfo_rooty() + max(20, (win.winfo_height() - dlg.winfo_reqheight()) // 2)
         dlg.geometry(f"+{px}+{py}")
         win.wait_window(dlg)
+
+
+### updated approx. UTC: 2026-12-10, 21:14 (Texas time: 2026-12-10, 03:14 PM)

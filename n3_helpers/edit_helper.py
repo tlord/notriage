@@ -63,9 +63,9 @@ def flash_widget(widget):
 
 class EditHelper:
     @staticmethod
-    def open_editor(parent, note, save_callback, private_helper=None):
+    def open_editor(parent, note, save_callback, private_helper=None, delete_callback=None):
         """
-        Opens a pop-up window to edit an existing note.
+        Opens a pop-up window to edit or delete an existing note.
         Regenerates the note's ID only when its category changes; otherwise preserves ID.
         """
         orig_had_protected = private_helper.has_protected_tag(note) if private_helper is not None else False
@@ -103,13 +103,13 @@ class EditHelper:
             initial_cat_label = custom_lbl
 
         top = tk.Toplevel(parent)
-        top.title(f"Edit Note — {note.get('id', '')}")
+        top.title(f"Edit note — {note.get('id', '')}")
         top.geometry("650x550")
         top.minsize(550, 450)
 
         header_frame = ttk.Frame(top, padding=(10, 6))
         header_frame.pack(fill=tk.X)
-        id_header_lbl = ttk.Label(header_frame, text=f"Editing Note ID: {note.get('id', '')}", font=("Helvetica", 10, "bold"))
+        id_header_lbl = ttk.Label(header_frame, text=f"Editing note ID: {note.get('id', '')}", font=("Helvetica", 12, "bold"))
         id_header_lbl.pack(anchor=tk.W)
         ttk.Separator(top, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=10, pady=2)
 
@@ -131,7 +131,13 @@ class EditHelper:
 
         ttk.Label(form_frame, text="Category").grid(row=2, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
         category_var = tk.StringVar(value=initial_cat_label)
-        category_combo = ttk.Combobox(form_frame, textvariable=category_var, values=cat_labels, state="readonly")
+        category_combo = ttk.Combobox(
+            form_frame,
+            textvariable=category_var,
+            values=cat_labels,
+            state="readonly",
+            height=len(cat_labels),
+        )
         category_combo.grid(row=2, column=1, sticky=tk.EW, pady=3)
 
         ttk.Label(form_frame, text="Title").grid(row=3, column=0, sticky=tk.W, padx=label_pad_x, pady=3)
@@ -241,7 +247,7 @@ class EditHelper:
 
             if not new_content:
                 if not silent_empty:
-                    messagebox.showwarning("Validation Error", "Note content cannot be empty.", parent=top)
+                    messagebox.showwarning("Validation error", "Note content cannot be empty.", parent=top)
                 return False
 
             raw_tags_list = [t.strip().lower() for t in new_tags_raw.replace(",", " ").split() if t.strip()]
@@ -281,8 +287,8 @@ class EditHelper:
                 note["id"] = regenerated_id
                 orig_id = regenerated_id
                 orig_category_slug = new_cat_slug
-                id_header_lbl.config(text=f"Editing Note ID: {regenerated_id}")
-                top.title(f"Edit Note — {regenerated_id}")
+                id_header_lbl.config(text=f"Editing note ID: {regenerated_id}")
+                top.title(f"Edit note — {regenerated_id}")
 
             note["date"] = new_date or "YYYY-MM-DD"
             note["category"] = new_cat_slug
@@ -335,6 +341,27 @@ class EditHelper:
                 toast_win_ref["win"] = None
             top.destroy()
 
+        def perform_delete():
+            target_id = note.get("id", orig_id)
+            if private_helper is not None and private_helper.has_protected_tag(note):
+                if not private_helper.ensure_unlocked(
+                    parent=top,
+                    reason_text="Enter your password or PIN to delete this private/hush note.",
+                ):
+                    return
+            confirmed = messagebox.askyesno(
+                "Confirm deletion",
+                f"Are you sure you want to permanently delete note {target_id}? This cannot be undone.",
+                parent=top,
+            )
+            if not confirmed:
+                return
+            cleanup_and_destroy()
+            if callable(delete_callback):
+                delete_callback(target_id)
+            elif hasattr(parent, "delete_note"):
+                parent.delete_note(target_id, confirm=False)
+
         def autosave_tick():
             autosave_timer_id["id"] = None
             if is_closing["closing"] or not top.winfo_exists():
@@ -356,7 +383,7 @@ class EditHelper:
 
         def on_window_close():
             if has_unsaved_changes["modified"]:
-                if messagebox.askyesno("Unsaved Changes", "You have unsaved changes in this note. Would you like to save before closing?", parent=top):
+                if messagebox.askyesno("Unsaved changes", "You have unsaved changes in this note. Would you like to save before closing?", parent=top):
                     perform_save(close_window=True)
                     return
             cleanup_and_destroy()
@@ -373,8 +400,13 @@ class EditHelper:
             command=on_autosave_toggle,
         ).pack(side=tk.LEFT)
 
+        ttk.Button(btn_frame, text="Delete note", command=perform_delete).pack(side=tk.LEFT, padx=(14, 0))
+
         ttk.Button(btn_frame, text="Cancel", command=on_window_close).pack(side=tk.RIGHT, padx=(5, 0))
         ttk.Button(btn_frame, text="Save and close", command=lambda: perform_save(close_window=True)).pack(side=tk.RIGHT, padx=(5, 0))
         ttk.Button(btn_frame, text="Save and keep editing", command=lambda: perform_save(close_window=False)).pack(side=tk.RIGHT)
 
         autosave_timer_id["id"] = top.after(AUTOSAVE_INTERVAL_MS, autosave_tick)
+
+
+### updated approx. UTC: 2026-12-10, 21:15 (Texas time: 2026-12-10, 03:15 PM)

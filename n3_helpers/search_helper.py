@@ -1,5 +1,6 @@
 # name=search_helper.py
 import difflib
+import random
 import tkinter as tk
 from tkinter import ttk
 from tkinter import messagebox
@@ -102,17 +103,12 @@ class SearchHelper:
             "mode": initial_mode,
             "category_slug": category_entries[0]["slug"] if category_entries else DEFAULT_CATEGORY_SLUG,
             "category_base_label": category_entries[0]["base_label"] if category_entries else UNSET_CATEGORY_LABEL,
-        }
-
-        title_labels = {
-            "notes": "Search — Search Notes",
-            "tags": "Search — Search Tags",
-            "category": "Search — Show Notes by Category",
+            "category_open": False,
         }
 
         header_label = ttk.Label(
             app_instance.content_frame,
-            text=title_labels.get(state["mode"], "Search"),
+            text="Search",
             font=("Helvetica", 12, "bold"),
         )
         header_label.pack(anchor=tk.W, pady=(0, 6))
@@ -154,17 +150,34 @@ class SearchHelper:
 
         def select_category_and_search(slug, base_label):
             state["mode"] = "category"
+            state["category_open"] = True
             state["category_slug"] = slug
             state["category_base_label"] = base_label
-            header_label.config(text=title_labels["category"])
+            search_frame.pack_forget()
             update_mode_button_styles()
             execute_search()
 
-        def open_category_popup(event=None):
+        def toggle_or_open_category_menu(event=None):
             btn = cat_menu_holder["button"]
             menu = cat_menu_holder["menu"]
             if btn is None or menu is None:
-                return
+                return "break"
+
+            # Clicking "Show notes by category" while already expanded collapses the category list.
+            if state["mode"] == "category" and state["category_open"]:
+                state["category_open"] = False
+                state["mode"] = "notes"
+                update_mode_button_styles()
+                for widget in results_area.winfo_children():
+                    widget.destroy()
+                if not search_frame.winfo_manager():
+                    search_frame.pack(anchor=tk.N, fill=tk.X, pady=4, before=results_area)
+                query_lbl.config(text="Query:")
+                search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+                btn_search.pack(side=tk.RIGHT)
+                search_entry.focus_set()
+                return "break"
+
             populate_category_menu()
             btn.update_idletasks()
             x_pos = btn.winfo_rootx()
@@ -174,6 +187,31 @@ class SearchHelper:
             finally:
                 menu.grab_release()
             return "break"
+
+        def show_random_in_search():
+            state["mode"] = "random"
+            state["category_open"] = False
+            update_mode_button_styles()
+            search_frame.pack_forget()
+            for widget in results_area.winfo_children():
+                widget.destroy()
+
+            if not app_instance.notes_data:
+                ttk.Label(results_area, text="Storage pool is currently empty.").pack(anchor=tk.W, pady=5)
+                return
+
+            canvas = tk.Canvas(results_area, highlightthickness=0)
+            scrollbar = ttk.Scrollbar(results_area, orient="vertical", command=canvas.yview)
+            scroll_frame = ttk.Frame(canvas, padding=5)
+            scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas_win = canvas.create_window((0, 0), window=scroll_frame, anchor="nw")
+            canvas.bind("<Configure>", lambda e: canvas.itemconfig(canvas_win, width=e.width))
+            canvas.configure(yscrollcommand=scrollbar.set)
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+            chosen = random.choice(app_instance.notes_data)
+            app_instance.render_note_card(scroll_frame, chosen, refresh_callback=show_random_in_search)
 
         def execute_search():
             for widget in results_area.winfo_children():
@@ -220,9 +258,9 @@ class SearchHelper:
                     counter_str = get_next_counter()
                     success, msg = ExportHelper.export_notes(matches, "category", target_slug, counter_str)
                     if success:
-                        messagebox.showinfo("Export Successful", msg)
+                        messagebox.showinfo("Export successful", msg)
                     else:
-                        messagebox.showerror("Export Failed", msg)
+                        messagebox.showerror("Export failed", msg)
 
                 export_btn.config(command=do_export_category)
 
@@ -354,9 +392,9 @@ class SearchHelper:
                 counter_str = get_next_counter()
                 success, msg = ExportHelper.export_notes(notes_to_export, "search", query, counter_str)
                 if success:
-                    messagebox.showinfo("Export Successful", msg)
+                    messagebox.showinfo("Export successful", msg)
                 else:
-                    messagebox.showerror("Export Failed", msg)
+                    messagebox.showerror("Export failed", msg)
 
             ttk.Button(bottom_bar, text="Export", command=do_export_search).pack(side=tk.LEFT)
 
@@ -383,7 +421,7 @@ class SearchHelper:
 
         def switch_mode(new_mode):
             state["mode"] = new_mode
-            header_label.config(text=title_labels.get(new_mode, "Search"))
+            state["category_open"] = (new_mode == "category")
             update_mode_button_styles()
             for widget in results_area.winfo_children():
                 widget.destroy()
@@ -427,13 +465,23 @@ class SearchHelper:
             text="Show notes by category",
             padx=10,
             pady=2,
-            command=open_category_popup,
+            command=toggle_or_open_category_menu,
         )
         cat_btn.pack(side=tk.LEFT, padx=(0, 6))
         mode_buttons["category"] = cat_btn
         cat_menu_holder["button"] = cat_btn
         cat_menu_holder["menu"] = cat_menu
         populate_category_menu()
+
+        btn_random = tk.Button(
+            mode_bar,
+            text="Random",
+            padx=10,
+            pady=2,
+            command=show_random_in_search,
+        )
+        btn_random.pack(side=tk.LEFT, padx=(0, 6))
+        mode_buttons["random"] = btn_random
 
         update_mode_button_styles()
 
@@ -445,3 +493,5 @@ class SearchHelper:
             switch_mode("category")
         else:
             search_entry.focus_set()
+
+### updated approx UTC: 2026-12-10, 21:13 (Texas time: 2026-12-10, 03:13 PM)

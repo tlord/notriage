@@ -1,3 +1,4 @@
+# name=info_helper.py
 import datetime
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -58,7 +59,7 @@ class InfoHelper:
             if hasattr(app_instance, "save_data"):
                 app_instance.save_data()
             messagebox.showinfo(
-                "Primer Notes Added",
+                "Primer notes added",
                 f"Added {added} starter/primer notes dated {datetime.date.today().strftime('%Y-%m-%d')} to your current pool.",
             )
 
@@ -77,20 +78,20 @@ class InfoHelper:
 
         ttk.Label(
             card_ingest,
-            text="Ingestion Format Guidelines",
+            text="Ingestion format guidelines",
             style='CardHeader.TLabel'
         ).pack(anchor=tk.W, pady=(0, 4))
 
         ingest_rules = (
-            "1. Note Separators:\n"
+            "1. Note separators:\n"
             "   Separate notes using lines containing exclusively '$$$' or '///'.\n\n"
-            "2. Note Block Structure:\n"
+            "2. Note block structure:\n"
             "   $$$\n"
             "   Oct 15, 2026\n"
             "   hhold misc food\n"
-            "   \"Title of Note\"\n\n"
+            "   \"Title of note\"\n\n"
             "   Body text goes here...\n\n"
-            "3. Special Markers:\n"
+            "3. Special markers:\n"
             "   • Lines starting with '###' are treated as comments.\n"
             "   • '-30-' or '#30#' ends file reading completely."
         )
@@ -111,15 +112,15 @@ class InfoHelper:
 
         ttk.Label(
             card_keys,
-            text="Keyboard Shortcuts & Editing",
+            text="Keyboard shortcuts & editing",
             style='CardHeader.TLabel'
         ).pack(anchor=tk.W, pady=(0, 4))
 
         keys_text = (
-            "• Main Menu Navigation: Press numbers [1] through [9] or [0] while not typing in an entry box.\n"
-            "• Search Execution: Press Enter inside the search query box.\n"
-            "• Text Formatting: Use standard Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z (Undo), and Ctrl+Y (Redo) in text fields.\n"
-            "• Context Menu: Right-click inside any text entry field to access Cut / Copy / Paste commands."
+            "• Main menu navigation: Press numbers [1] through [9] while not typing in an entry box.\n"
+            "• Search execution: Press Enter inside the search query box.\n"
+            "• Text formatting: Use standard Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z (Undo), and Ctrl+Y (Redo) in text fields.\n"
+            "• Context menu: Right-click inside any text entry field to access Cut / Copy / Paste commands."
         )
         ttk.Label(
             card_keys,

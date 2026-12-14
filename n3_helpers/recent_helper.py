@@ -1,4 +1,6 @@
+# name=recent_helper.py
 import datetime
+import random
 import tkinter as tk
 from tkinter import ttk
 
@@ -75,7 +77,7 @@ class RecentHelper:
 
         header_label = ttk.Label(
             app_instance.content_frame,
-            text="Recent Notes",
+            text="Browse notes",
             font=("Helvetica", 12, "bold"),
         )
         header_label.pack(anchor=tk.W, pady=(0, 6))
@@ -84,7 +86,7 @@ class RecentHelper:
             ttk.Label(app_instance.content_frame, text="No notes currently stored in pool.").pack(anchor=tk.W, pady=10)
             return
 
-        # Top mode switcher buttons: Recently added (default) | Recently edited | Recently viewed
+        # Top mode switcher buttons: Recently added (default) | Recently edited | Recently viewed | Random
         mode_bar = ttk.Frame(app_instance.content_frame)
         mode_bar.pack(anchor=tk.W, fill=tk.X, pady=(0, 6))
 
@@ -100,12 +102,18 @@ class RecentHelper:
         def switch_mode(new_mode):
             state["mode"] = new_mode
             update_mode_button_styles()
+            if new_mode == "random":
+                controls_frame.pack_forget()
+            else:
+                if not controls_frame.winfo_manager():
+                    controls_frame.pack(anchor=tk.W, fill=tk.X, pady=(0, 5), before=scrollable_frame.master)
             refresh_list()
 
         mode_specs = [
             ("added", "Recently added"),
             ("edited", "Recently edited"),
             ("viewed", "Recently viewed"),
+            ("random", "Random"),
         ]
         for key, label in mode_specs:
             btn = tk.Button(
@@ -142,6 +150,15 @@ class RecentHelper:
             for widget in scrollable_frame.winfo_children():
                 widget.destroy()
 
+            if not app_instance.notes_data:
+                ttk.Label(scrollable_frame, text="No notes currently stored in pool.").pack(anchor=tk.W, pady=10)
+                return
+
+            if state["mode"] == "random":
+                chosen = random.choice(app_instance.notes_data)
+                app_instance.render_note_card(scrollable_frame, chosen, refresh_callback=refresh_list)
+                return
+
             sorted_notes = RecentHelper._sort_notes(app_instance.notes_data, state["mode"])
 
             limit = state["limit"]
@@ -172,3 +189,5 @@ class RecentHelper:
         page_size_combo.bind("<<ComboboxSelected>>", on_page_size_changed)
 
         refresh_list()
+
+### updated approx UTC: 2026-12-10, 21:12 (Texas time: 2026-12-10, 03:12 PM)

@@ -892,22 +892,22 @@ class NotriageApp(tk.Tk):
         initial_dir = os.path.dirname(getattr(self, "active_notes_file", None) or DATA_FILE) or CONFIG_DIR
         chosen = filedialog.askopenfilename(
             parent=self,
-            title="Open YAML Note File",
+            title="Open YAML note file",
             initialdir=initial_dir,
-            filetypes=[("YAML Files", "*.yaml *.yml"), ("All Files", "*.*")],
+            filetypes=[("YAML files", "*.yaml *.yml"), ("All files", "*.*")],
         )
         if not chosen:
             return
         ok, msg = self.open_note_file(chosen)
         self._refresh_header_status()
         if ok:
-            messagebox.showinfo("Note File Opened", msg, parent=self)
+            messagebox.showinfo("Note file opened", msg, parent=self)
             if return_to_prefs:
                 self.show_prefs_page()
             else:
                 self.show_recent_page()
         else:
-            messagebox.showerror("Open Failed", msg, parent=self)
+            messagebox.showerror("Open failed", msg, parent=self)
 
     def _ui_merge_note_files(self, return_to_prefs=False):
         if callable(self._add_note_leave_guard):
@@ -916,14 +916,14 @@ class NotriageApp(tk.Tk):
         initial_dir = os.path.dirname(getattr(self, "active_notes_file", None) or DATA_FILE) or CONFIG_DIR
         incoming = filedialog.askopenfilename(
             parent=self,
-            title="Select YAML Note File to Merge",
+            title="Select YAML note file to merge",
             initialdir=initial_dir,
-            filetypes=[("YAML Files", "*.yaml *.yml"), ("All Files", "*.*")],
+            filetypes=[("YAML files", "*.yaml *.yml"), ("All files", "*.*")],
         )
         if not incoming:
             return
         topic_input = simpledialog.askstring(
-            "Merged File Topic",
+            "Merged file topic",
             "Enter a topic slug for the new merged file (4 chars, default: genl):",
             initialvalue="genl",
             parent=self,
@@ -934,13 +934,13 @@ class NotriageApp(tk.Tk):
         ok, msg, _ = self.merge_note_files(incoming, topic_slug=topic4, output_dir=CONFIG_DIR)
         self._refresh_header_status()
         if ok:
-            messagebox.showinfo("Merge Complete", msg, parent=self)
+            messagebox.showinfo("Merge complete", msg, parent=self)
             if return_to_prefs:
                 self.show_prefs_page()
             else:
                 self.show_recent_page()
         else:
-            messagebox.showerror("Merge Failed", msg, parent=self)
+            messagebox.showerror("Merge failed", msg, parent=self)
 
     def _is_n3_id_format(self, note_id):
         return bool(re.match(r"^n3-\d{7}-[a-z0-9]{3}-[a-z]{2}-[a-z0-9-]{1,16}$", str(note_id or "").strip()))
@@ -1136,7 +1136,7 @@ class NotriageApp(tk.Tk):
         left_stack = ttk.Frame(header_frame)
         left_stack.pack(side=tk.LEFT, anchor=tk.W)
 
-        title_label = ttk.Label(left_stack, text="Notriage — Note & Data Organizing Utility", font=("Helvetica", 14, "bold"))
+        title_label = ttk.Label(left_stack, text="Notriage", font=("Helvetica", 14, "bold"))
         title_label.pack(anchor=tk.W)
 
         version_label = ttk.Label(left_stack, text=f"v{APP_VERSION}", font=("Helvetica", 9, "italic"), foreground="#555555")
@@ -1167,16 +1167,15 @@ class NotriageApp(tk.Tk):
         self.content_frame.pack(fill=tk.BOTH, expand=True)
 
         menu_items = [
-            ("[1] Recent notes", self.show_recent_page),
+            ("[1] Add a note", self.show_add_page),
             ("[2] Search", self.show_search_page),
-            ("[3] Add a note", self.show_add_page),
-            ("[4] Ingest file", self.show_ingest_page),
-            ("[5] Browse tags", self.show_tags_page),
-            ("[6] See random", self.show_random_note),
-            ("[7] About & Help", self.show_help_page),
-            ("[8] Admin", self.show_prefs_page),
-            ("[9] Quit", self.quit_app),
-            ("[0] Restart", self.restart_app),
+            ("[3] Browse notes", self.show_recent_page),
+            ("[4] Browse tags", self.show_tags_page),
+            ("[5] Ingest file", self.show_ingest_page),
+            ("[6] About & Help", self.show_help_page),
+            ("[7] Admin", self.show_prefs_page),
+            ("[8] Quit", self.quit_app),
+            ("[9] Restart", self.restart_app),
         ]
 
         def invoke_menu_cmd(cmd):
@@ -1185,7 +1184,7 @@ class NotriageApp(tk.Tk):
                     return
             cmd()
 
-        ttk.Label(nav_frame, text="Main Menu", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 10))
+        ttk.Label(nav_frame, text="Main menu", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
 
         for text, cmd in menu_items:
             ttk.Button(nav_frame, text=text, style="Sidebar.TButton", command=lambda c=cmd: invoke_menu_cmd(c)).pack(fill=tk.X, pady=2)
@@ -1229,26 +1228,44 @@ class NotriageApp(tk.Tk):
 
         return scrollable_frame
 
-    def delete_note(self, note_id, refresh_callback=None):
+    def delete_note(self, note_id, refresh_callback=None, confirm=True, parent_win=None):
         target_note = next((n for n in self.notes_data if n.get("id") == note_id), None)
         if target_note is not None and self.private_helper.has_protected_tag(target_note):
             if not self.private_helper.ensure_unlocked(
-                parent=self,
+                parent=parent_win or self,
                 reason_text="Enter your password or PIN to delete this private/hush note.",
             ):
-                return
+                return False
 
-        if messagebox.askyesno("Confirm Deletion", f"Are you sure you want to delete note {note_id}?"):
-            self.load_data()
-            self.notes_data = [n for n in self.notes_data if n.get("id") != note_id]
-            self.save_data()
-            FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
-            self._refresh_header_status()
-            messagebox.showinfo("Deleted", f"Note {note_id} has been deleted.")
-            if refresh_callback:
-                refresh_callback()
-            else:
-                self.show_recent_page()
+        if confirm:
+            if not messagebox.askyesno(
+                "Confirm deletion",
+                f"Are you sure you want to permanently delete note {note_id}? This cannot be undone.",
+                parent=parent_win or self,
+            ):
+                return False
+
+        self.load_data()
+        self.notes_data = [n for n in self.notes_data if n.get("id") != note_id]
+        self.save_data()
+        FlagHelper.save_category_counts(FlagHelper.compute_category_counts(self.notes_data))
+        self._refresh_header_status()
+        messagebox.showinfo("Deleted", f"Note {note_id} has been deleted.", parent=self)
+        if refresh_callback:
+            refresh_callback()
+        else:
+            self.show_recent_page()
+        return True
+
+    def open_note_editor(self, note, refresh_callback=None):
+        RecentHelper.record_viewed(self, note)
+        EditHelper.open_editor(
+            self,
+            note,
+            lambda updated, prev_id=None: self.update_note_in_db(updated, refresh_callback, previous_id=prev_id),
+            private_helper=self.private_helper,
+            delete_callback=lambda nid: self.delete_note(nid, refresh_callback=refresh_callback, confirm=False),
+        )
 
     def autosave_note_in_db(self, updated_note, previous_id=None):
         """Lightweight in-memory update + disk write during background autosave."""
@@ -1311,7 +1328,7 @@ class NotriageApp(tk.Tk):
         self.active_note_windows[note_id] = top
         top.protocol("WM_DELETE_WINDOW", lambda: (self.active_note_windows.pop(note_id, None), top.destroy()))
 
-        top.title(f"Note Viewer — {note['id']}")
+        top.title(f"Note viewer — {note['id']}")
         top.geometry("750x550")
 
         display_content = expand_shorthand(body_source) if self.expand_shorthand_var.get() else body_source
@@ -1320,11 +1337,12 @@ class NotriageApp(tk.Tk):
         top_bar.pack(side=tk.TOP, fill=tk.X)
         ttk.Label(top_bar, text=f"ID: {note['id']}", font=("Helvetica", 9, "bold")).pack(side=tk.LEFT)
 
-        def do_delete():
+        def open_edit_or_delete():
+            self.active_note_windows.pop(note_id, None)
             top.destroy()
-            self.delete_note(note["id"], refresh_callback)
+            self.open_note_editor(note, refresh_callback=refresh_callback)
 
-        ttk.Button(top_bar, text="Delete Note", command=do_delete).pack(side=tk.RIGHT)
+        ttk.Button(top_bar, text="Edit or delete", command=open_edit_or_delete).pack(side=tk.RIGHT)
 
         prefix_header = (
             f"Date: {note['date']}\nTitle: {note.get('title', '(No title provided)')}\nTags: {', '.join(note.get('tags', []))}\n"
@@ -1359,7 +1377,7 @@ class NotriageApp(tk.Tk):
 
         proceed = {"ok": False}
         dlg = tk.Toplevel(self)
-        dlg.title("Unsaved Edit")
+        dlg.title("Unsaved edit")
         dlg.transient(self)
         dlg.grab_set()
         dlg.resizable(False, False)
@@ -1699,8 +1717,14 @@ class NotriageApp(tk.Tk):
         if long_note_state["is_long"]:
             expand_btn.pack(side=tk.LEFT, padx=(0, 5))
 
-        tk.Button(btn_frame, text="Delete", font=("Helvetica", 9), padx=8, pady=2, command=lambda: self.delete_note(note["id"], refresh_callback)).pack(side=tk.LEFT)
-        tk.Button(btn_frame, text="Edit", font=("Helvetica", 9), padx=8, pady=2, command=lambda: (RecentHelper.record_viewed(self, note), EditHelper.open_editor(self, note, lambda updated, prev_id=None: self.update_note_in_db(updated, refresh_callback, previous_id=prev_id), private_helper=self.private_helper))).pack(side=tk.LEFT, padx=(5, 0))
+        tk.Button(
+            btn_frame,
+            text="[Edit or Delete]",
+            font=("Helvetica", 9),
+            padx=8,
+            pady=2,
+            command=lambda: self.open_note_editor(note, refresh_callback=refresh_callback),
+        ).pack(side=tk.LEFT)
 
         ttk.Label(card, text=f"ID: {note['id']}", style="CardMeta.TLabel").pack(anchor=tk.W, padx=4, pady=(4, 6))
 
@@ -1716,7 +1740,7 @@ class NotriageApp(tk.Tk):
                 return
 
         self.clear_content()
-        ttk.Label(self.content_frame, text="Add New Note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Add a note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
 
         form_frame = ttk.Frame(self.content_frame)
         form_frame.pack(fill=tk.BOTH, expand=True, pady=5)
@@ -1745,7 +1769,13 @@ class NotriageApp(tk.Tk):
 
         ttk.Label(form_frame, text="Category").grid(row=2, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
         category_var = tk.StringVar(value=unset_label)
-        category_combo = ttk.Combobox(form_frame, textvariable=category_var, values=cat_labels, state="readonly")
+        category_combo = ttk.Combobox(
+            form_frame,
+            textvariable=category_var,
+            values=cat_labels,
+            state="readonly",
+            height=len(cat_labels),
+        )
         category_combo.grid(row=2, column=1, sticky=tk.EW, pady=2)
 
         ttk.Label(form_frame, text="Title").grid(row=3, column=0, sticky=tk.W, padx=label_pad_x, pady=2)
@@ -1886,7 +1916,7 @@ class NotriageApp(tk.Tk):
 
             if not content_val:
                 if not silent_empty:
-                    messagebox.showwarning("Validation Error", "Note content cannot be empty.")
+                    messagebox.showwarning("Validation error", "Note content cannot be empty.")
                 return False
 
             raw_tags_list = [t.strip().lower() for t in tags_val.replace(",", " ").split() if t.strip()]
@@ -1998,7 +2028,7 @@ class NotriageApp(tk.Tk):
 
             ttk.Button(btn_row, text="Oops! Keep editing this note.", command=choose_keep).pack(side=tk.RIGHT, padx=(6, 0))
             ttk.Button(btn_row, text="No -- close without saving", command=choose_no).pack(side=tk.RIGHT, padx=(6, 0))
-            ttk.Button(btn_row, text="Yes, Save", command=choose_yes).pack(side=tk.RIGHT)
+            ttk.Button(btn_row, text="Yes, save", command=choose_yes).pack(side=tk.RIGHT)
 
             dlg.protocol("WM_DELETE_WINDOW", choose_keep)
             dlg.update_idletasks()
@@ -2015,7 +2045,7 @@ class NotriageApp(tk.Tk):
                 decision = ask_save_in_progress()
                 if decision == "yes":
                     if not content_text.get("1.0", tk.END).strip():
-                        messagebox.showwarning("Validation Error", "Note content cannot be empty.")
+                        messagebox.showwarning("Validation error", "Note content cannot be empty.")
                         return False
                     if not save_new_note(silent_empty=False, navigate_after=False, is_autosave=False):
                         return False
@@ -2074,7 +2104,7 @@ class NotriageApp(tk.Tk):
 
         save_btn = ttk.Button(
             btn_frame,
-            text="Save Note",
+            text="Save note",
             command=lambda: save_new_note(silent_empty=False, navigate_after=True, is_autosave=False),
         )
         save_btn.pack(side=tk.RIGHT)
@@ -2083,20 +2113,20 @@ class NotriageApp(tk.Tk):
 
     def show_ingest_page(self):
         self.clear_content()
-        ttk.Label(self.content_frame, text="Ingest Unstructured File", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Ingest file", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
         ttk.Label(self.content_frame, text="Select a plain-text or markdown file containing notes separated by '$$$' or '///'.", wraplength=500).pack(anchor=tk.W, pady=(0, 10))
         status_lbl = ttk.Label(self.content_frame, text="", font=("Helvetica", 10, "italic"))
 
         def select_and_ingest():
-            file_path = filedialog.askopenfilename(title="Select Note Source File", filetypes=[("Text Files", "*.txt"), ("Markdown Files", "*.md"), ("All Files", "*.*")])
+            file_path = filedialog.askopenfilename(title="Select note source file", filetypes=[("Text files", "*.txt"), ("Markdown files", "*.md"), ("All files", "*.*")])
             if file_path:
                 count, msg = ingest_file(file_path, app_instance=self)
                 self._refresh_header_status()
                 status_lbl.config(text=msg)
                 if count > 0:
-                    messagebox.showinfo("Ingestion Complete", msg)
+                    messagebox.showinfo("Ingestion complete", msg)
 
-        ttk.Button(self.content_frame, text="Browse & Ingest File", command=select_and_ingest).pack(anchor=tk.W, pady=5)
+        ttk.Button(self.content_frame, text="Browse & ingest file", command=select_and_ingest).pack(anchor=tk.W, pady=5)
         status_lbl.pack(anchor=tk.W, pady=10)
 
     def show_tags_page(self):
@@ -2106,7 +2136,7 @@ class NotriageApp(tk.Tk):
         tag_colors = flag_cfg.get("tag_colors", {})
         flags_enabled = bool(flag_cfg.get("enabled", True))
 
-        ttk.Label(self.content_frame, text="Browse Tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 2))
+        ttk.Label(self.content_frame, text="Browse tags", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 2))
 
         tag_counts = {}
         for note in self.notes_data:
@@ -2293,9 +2323,9 @@ class NotriageApp(tk.Tk):
             counter_str = get_next_counter()
             success, msg = ExportHelper.export_notes(exportable_notes, "tag", target_tag, counter_str)
             if success:
-                messagebox.showinfo("Export Successful", msg)
+                messagebox.showinfo("Export successful", msg)
             else:
-                messagebox.showerror("Export Failed", msg)
+                messagebox.showerror("Export failed", msg)
 
         bottom_bar = ttk.Frame(self.content_frame)
         bottom_bar.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
@@ -2309,7 +2339,7 @@ class NotriageApp(tk.Tk):
     def show_random_note(self):
         self.clear_content()
         self.load_data()
-        ttk.Label(self.content_frame, text="Random Note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        ttk.Label(self.content_frame, text="Random note", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 5))
         if not self.notes_data:
             ttk.Label(self.content_frame, text="Storage pool is currently empty.").pack(anchor=tk.W)
             return
@@ -2329,7 +2359,7 @@ class NotriageApp(tk.Tk):
         prefs_frame.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         ttk.Label(prefs_frame, text="Admin options", font=("Helvetica", 12, "bold")).pack(anchor=tk.W, pady=(0, 10))
-        ttk.Label(prefs_frame, text="Cut & Paste behavior", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(prefs_frame, text="Cut & paste behavior", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
         feedback_var = tk.BooleanVar(value=settings.get("visual_feedback", True))
         chk = ttk.Checkbutton(prefs_frame, text="Show visual feedback on Cut / Copy / Paste", variable=feedback_var)
@@ -2476,7 +2506,7 @@ class NotriageApp(tk.Tk):
             if bad_lines:
                 bad_preview = ", ".join(f"line {ln} ('{txt}')" for ln, txt in bad_lines[:4])
                 messagebox.showwarning(
-                    "Auto Tag Rule Format",
+                    "Auto-tag rule format",
                     f"Could not read {bad_preview}. Use 'source -> target' (one rule per line).",
                     parent=self,
                 )
@@ -2534,9 +2564,9 @@ class NotriageApp(tk.Tk):
                 "link_color": chosen_link_color,
             }
             save_settings(updated_settings)
-            messagebox.showinfo("Preferences Saved", "Your accessibility preferences have been saved successfully.")
+            messagebox.showinfo("Preferences saved", "Your accessibility preferences have been saved successfully.")
 
-        ttk.Button(prefs_frame, text="Save Preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
+        ttk.Button(prefs_frame, text="Save preferences", command=save_current_prefs).pack(anchor=tk.W, pady=(15, 10))
 
         ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
         ttk.Label(prefs_frame, text="Note file management", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
@@ -2549,15 +2579,15 @@ class NotriageApp(tk.Tk):
         ).pack(anchor=tk.W, pady=(0, 4))
 
         active_path_display = getattr(self, "active_notes_file", None) or DATA_FILE
-        ttk.Label(prefs_frame, text=f"Active Storage File Path:\n{active_path_display}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=(0, 6))
+        ttk.Label(prefs_frame, text=f"Active storage file path:\n{active_path_display}", font=("Helvetica", 9, "italic")).pack(anchor=tk.W, pady=(0, 6))
 
         file_ops_row = ttk.Frame(prefs_frame)
         file_ops_row.pack(anchor=tk.W, pady=(0, 10))
-        ttk.Button(file_ops_row, text="Open Note File", command=lambda: self._ui_open_note_file(return_to_prefs=True)).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(file_ops_row, text="Merge Note Files", command=lambda: self._ui_merge_note_files(return_to_prefs=True)).pack(side=tk.LEFT)
+        ttk.Button(file_ops_row, text="Open note file", command=lambda: self._ui_open_note_file(return_to_prefs=True)).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(file_ops_row, text="Merge note files", command=lambda: self._ui_merge_note_files(return_to_prefs=True)).pack(side=tk.LEFT)
 
         ttk.Separator(prefs_frame, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=8)
-        ttk.Label(prefs_frame, text="Private / Hush Notes", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+        ttk.Label(prefs_frame, text="Private / hush notes", font=("Helvetica", 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
         lock_status_text = (
             f"Unlocked ({self.private_helper.remaining_seconds()}s remaining)"
@@ -2581,8 +2611,8 @@ class NotriageApp(tk.Tk):
             self.save_data()
             lock_lbl.config(text="Status: Locked (20-minute unlock window per entry)")
 
-        ttk.Button(priv_btn_row, text="Set / Change Password or PIN", command=open_pw_setup).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(priv_btn_row, text="Lock Now", command=lock_now_action).pack(side=tk.LEFT)
+        ttk.Button(priv_btn_row, text="Set / change password or PIN", command=open_pw_setup).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(priv_btn_row, text="Lock now", command=lock_now_action).pack(side=tk.LEFT)
 
         ttk.Label(prefs_frame, text="Password / PIN hints (one per line, stored in plain text):").pack(anchor=tk.W)
         hints_text = tk.Text(prefs_frame, height=3, width=48, wrap=tk.WORD)
@@ -2613,3 +2643,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+### updated approx UTC: 2026-12-10, 21:09 (Texas time: 2026-12-10, 03:09 PM)
